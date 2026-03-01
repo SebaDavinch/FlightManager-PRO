@@ -1,0 +1,138 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Modern gradient -->
+    <linearGradient id="modernBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#2563eb;stop-opacity:1" />
+      <stop offset="50%" style="stop-color:#3b82f6;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#0ea5e9;stop-opacity:1" />
+    </linearGradient>
+    
+    <!-- Shine gradient -->
+    <radialGradient id="shineEffect" cx="25%" cy="25%">
+      <stop offset="0%" style="stop-color:rgba(255,255,255,0.3);stop-opacity:1" />
+      <stop offset="50%" style="stop-color:rgba(255,255,255,0.1);stop-opacity:1" />
+      <stop offset="100%" style="stop-color:rgba(255,255,255,0);stop-opacity:0" />
+    </radialGradient>
+    
+    <!-- Premium glow -->
+    <filter id="premiumGlow">
+      <feGaussianBlur stdDeviation="6" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
+    <!-- Drop shadow -->
+    <filter id="dropShadow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="8"/>
+      <feOffset dx="0" dy="4" result="offsetblur"/>
+      <feFlood flood-color="#000000" flood-opacity="0.3"/>
+      <feComposite in2="offsetblur" operator="in"/>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  
+  <!-- Background with modern rounded corners -->
+  <rect width="512" height="512" rx="110" fill="url(#modernBg)"/>
+  
+  <!-- Shine overlay -->
+  <rect width="512" height="512" rx="110" fill="url(#shineEffect)"/>
+  
+  <!-- Subtle pattern overlay -->
+  <rect width="512" height="512" rx="110" fill="rgba(255,255,255,0.02)" 
+        style="mix-blend-mode: overlay"/>
+  
+  <!-- Plane Icon - Premium version -->
+  <g transform="translate(256, 256) scale(1.6)" filter="url(#premiumGlow)">
+    <!-- Main fuselage with gradient -->
+    <defs>
+      <linearGradient id="planeFill" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" style="stop-color:rgba(255,255,255,1);stop-opacity:1" />
+        <stop offset="100%" style="stop-color:rgba(255,255,255,0.9);stop-opacity:1" />
+      </linearGradient>
+    </defs>
+    
+    <path d="M 0,-120 L 20,-20 L 120,-40 L 120,0 L 20,20 L 20,100 L 50,120 L 50,140 L 0,130 L -50,140 L -50,120 L -20,100 L -20,20 L -120,0 L -120,-40 L -20,-20 Z" 
+          fill="url(#planeFill)" 
+          stroke="rgba(255,255,255,0.4)"
+          stroke-width="2"
+          filter="url(#dropShadow)"/>
+    
+    <!-- Cockpit with realistic glass effect -->
+    <defs>
+      <radialGradient id="glassEffect">
+        <stop offset="0%" style="stop-color:rgba(255,255,255,0.6);stop-opacity:1" />
+        <stop offset="50%" style="stop-color:rgba(147,197,253,0.5);stop-opacity:1" />
+        <stop offset="100%" style="stop-color:rgba(59,130,246,0.6);stop-opacity:1" />
+      </radialGradient>
+    </defs>
+    <ellipse cx="0" cy="-100" rx="22" ry="28" fill="url(#glassEffect)"/>
+    <ellipse cx="-5" cy="-108" rx="8" ry="10" fill="rgba(255,255,255,0.5)"/>
+    
+    <!-- Wing panels -->
+    <path d="M 24,-22 L 108,-40 L 108,-34 L 28,-18 Z" 
+          fill="rgba(255,255,255,0.4)" 
+          stroke="rgba(255,255,255,0.3)" 
+          stroke-width="1.5"/>
+    <path d="M -24,-22 L -108,-40 L -108,-34 L -28,-18 Z" 
+          fill="rgba(255,255,255,0.4)" 
+          stroke="rgba(255,255,255,0.3)" 
+          stroke-width="1.5"/>
+    
+    <!-- Lower wings -->
+    <path d="M 24,18 L 108,-2 L 108,4 L 28,22 Z" 
+          fill="rgba(255,255,255,0.3)"/>
+    <path d="M -24,18 L -108,-2 L -108,4 L -28,22 Z" 
+          fill="rgba(255,255,255,0.3)"/>
+    
+    <!-- Tail fins -->
+    <path d="M 24,102 L 48,119 L 48,132 L 26,116 Z" 
+          fill="rgba(255,255,255,0.35)"
+          stroke="rgba(255,255,255,0.2)"
+          stroke-width="1"/>
+    <path d="M -24,102 L -48,119 L -48,132 L -26,116 Z" 
+          fill="rgba(255,255,255,0.35)"
+          stroke="rgba(255,255,255,0.2)"
+          stroke-width="1"/>
+    
+    <!-- Engine nacelles with depth -->
+    <ellipse cx="100" cy="-38" rx="12" ry="7" fill="rgba(0,0,0,0.3)"/>
+    <ellipse cx="-100" cy="-38" rx="12" ry="7" fill="rgba(0,0,0,0.3)"/>
+    <ellipse cx="100" cy="-38" rx="8" ry="5" fill="rgba(255,255,255,0.15)"/>
+    <ellipse cx="-100" cy="-38" rx="8" ry="5" fill="rgba(255,255,255,0.15)"/>
+    
+    <!-- Center line with glow -->
+    <line x1="0" y1="-118" x2="0" y2="132" 
+          stroke="rgba(147,197,253,0.5)" 
+          stroke-width="5"/>
+    <line x1="0" y1="-118" x2="0" y2="132" 
+          stroke="rgba(255,255,255,0.3)" 
+          stroke-width="2"/>
+    
+    <!-- Nose cone highlight -->
+    <ellipse cx="0" cy="-120" rx="10" ry="6" fill="rgba(255,255,255,0.5)"/>
+    
+    <!-- Wing edge lights -->
+    <circle cx="110" cy="-38" r="4" fill="rgba(239,68,68,0.6)"/>
+    <circle cx="-110" cy="-38" r="4" fill="rgba(34,197,94,0.6)"/>
+    
+    <!-- Detail lines on fuselage -->
+    <line x1="15" y1="-80" x2="15" y2="90" 
+          stroke="rgba(147,197,253,0.2)" 
+          stroke-width="1.5"/>
+    <line x1="-15" y1="-80" x2="-15" y2="90" 
+          stroke="rgba(147,197,253,0.2)" 
+          stroke-width="1.5"/>
+  </g>
+  
+  <!-- Corner shine effects -->
+  <path d="M 110,30 Q 160,30 160,80 L 160,110 Q 160,80 140,60 Q 120,40 110,30 Z" 
+        fill="rgba(255,255,255,0.08)"/>
+  <path d="M 30,110 Q 30,140 60,140 L 110,140 Q 80,140 60,120 Q 40,100 30,110 Z" 
+        fill="rgba(255,255,255,0.05)"/>
+</svg>

@@ -1,0 +1,368 @@
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router';
+import { useGame } from '../contexts/GameContext';
+import { useLanguage } from '../contexts/LanguageContext';
+import { servers } from '../data/servers';
+import { Card } from '../components/ui/card';
+import { Button } from '../components/ui/button';
+import { Badge } from '../components/ui/badge';
+import { Mail, Lock, AlertCircle, Plane, Building2, Calendar, Trash2, LogIn, Users, Server, Package, LogOut } from 'lucide-react';
+import { toast } from 'sonner';
+import { ThemeToggle } from '../components/ThemeToggle';
+import { LanguageToggle } from '../components/LanguageToggle';
+import { Footer } from '../components/Footer';
+
+interface SavedAirline {
+  email?: string;
+  nickname?: string;
+  airline: {
+    name: string;
+    iata: string;
+    icao: string;
+    logo: string | null;
+    hubAirport?: string;
+  };
+  serverId: string;
+  id: string;
+}
+
+export function Login() {
+  const navigate = useNavigate();
+  const { login, authenticate, isAuthenticated, currentUser, logoutAccount } = useGame();
+  const [nickname, setNickname] = useState('');
+  const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(false);
+  const [userAirlines, setUserAirlines] = useState<SavedAirline[]>([]);
+
+  const loadUserAirlines = async (userId: string, fallbackNickname?: string) => {
+    const r = await fetch(`/api/airlines?user_id=${encodeURIComponent(userId)}`);
+    if (!r.ok) throw new Error(`Failed to load airlines: ${r.status}`);
+    const items = await r.json();
+    const mapped: SavedAirline[] = (items || []).map((it: any) => ({
+      id: String(it.id),
+      serverId: String(it.world || ''),
+      nickname: fallbackNickname,
+      airline: {
+        name: String(it.name || ''),
+        iata: String(it.iata_code || ''),
+        icao: String(it.icao_code || ''),
+        logo: it.logo_url || null,
+        hubAirport: it.headquarters?.iata_code || it.headquarters?.id || undefined,
+      },
+    }));
+    setUserAirlines(mapped);
+  };
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const raw = localStorage.getItem('currentUser');
+    if (!raw) return;
+    try {
+      const user = JSON.parse(raw);
+      if (user?.id) {
+        loadUserAirlines(user.id, user.nickname).catch((err) => {
+          console.error('Failed to load airlines from PocketBase:', err);
+          setUserAirlines([]);
+        });
+      }
+    } catch (err) {
+      console.error('Failed to parse current user', err);
+    }
+  }, [isAuthenticated]);
+
+  const handleLogin = async () => {
+    if (!nickname || !password) {
+      toast.error('Please enter nickname and password');
+      return;
+    }
+
+    // Authenticate user (backend-first, with fallback)
+    const success = await authenticate(nickname, password);
+    if (!success) {
+      toast.error('Invalid nickname or password');
+      return;
+    }
+
+    // Load user's airlines
+    const raw = localStorage.getItem('currentUser');
+    const user = raw ? JSON.parse(raw) : null;
+    if (!user?.id) {
+      toast.error('Authenticated but user id is missing');
+      return;
+    }
+    try {
+      await loadUserAirlines(user.id, user.nickname || nickname);
+    } catch (err) {
+      toast.error('Failed to load airlines');
+      return;
+    }
+    toast.success('Authenticated! Please select an airline.');
+  };
+
+  const handleQuickLogin = (airline: SavedAirline) => {
+    // Create airline data with logo
+    const airlineData = {
+      ...airline.airline,
+      logo: airline.airline.logo || '✈️',
+    };
+    
+    login(airline.serverId, airlineData);
+    toast.success(`Welcome back to ${airline.airline.name}!`);
+    navigate('/');
+  };
+
+  const { t } = useLanguage();
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-[#0a0d14] via-[#0f1420] to-[#1a1f2e] flex items-center justify-center p-6 relative overflow-hidden">
+      {/* Background Pattern */}
+      <div className="absolute inset-0 opacity-40" style={{
+        backgroundImage: `repeating-linear-gradient(90deg, transparent, transparent 59px, #191f35 59px, #191f35 60px), repeating-linear-gradient(0deg, transparent, transparent 59px, #191f35 59px, #191f35 60px)`
+      }}></div>
+      
+      {/* Top Right Controls */}
+      <div className="absolute top-6 right-6 flex gap-3 z-10">
+        <ThemeToggle />
+        <LanguageToggle />
+      </div>
+
+      {/* Main Content */}
+      <div className="w-full max-w-6xl relative z-10">
+        {/* Logo and Tagline */}
+        <div className="text-center mb-10 -mt-2">
+          <div className="flex items-center justify-center gap-4 mb-3">
+            <div className="w-16 h-16 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-cyan-500/30">
+              <Plane className="w-8 h-8 text-white" />
+            </div>
+            <h1 className="text-4xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent leading-tight">
+              Flight Manager: PRO
+            </h1>
+          </div>
+          <p className="text-lg text-gray-400 font-medium leading-relaxed">Manage the Aviation World</p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          {/* Left Column - Login Form */}
+          <Card className="bg-gradient-to-br from-[#0f1420]/90 via-[#1a1f2e]/90 to-[#0f1420]/90 border-[#1a1f2e] backdrop-blur-lg p-8">
+            <div className="mb-8">
+              <div className="flex items-center gap-3 mb-2">
+                <div className="w-12 h-12 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-cyan-500/20">
+                  <Plane className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <h1 className="text-2xl font-bold text-white">
+                    {isAuthenticated && currentUser 
+                      ? `Welcome Back, ${currentUser.nickname || (currentUser.email ? currentUser.email.split('@')[0] : 'Captain')}!`
+                      : 'Sign In'
+                    }
+                  </h1>
+                </div>
+              </div>
+            </div>
+
+            {!isAuthenticated ? (
+              <>
+                {/* Nickname Input */}
+                <div className="space-y-2 mb-4">
+                  <label className="text-sm text-gray-300 font-medium">Nickname</label>
+                  <div className="relative">
+                    <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+                    <input
+                      type="text"
+                      value={nickname}
+                      onChange={(e) => setNickname(e.target.value)}
+                      placeholder="your_nickname"
+                      className="w-full bg-[#0a0d14] border border-[#1a1f2e] rounded-xl px-12 py-3.5 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 focus:ring-2 focus:ring-cyan-500/20 transition-all"
+                      onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
+                    />
+                  </div>
+                </div>
+
+                {/* Password Input */}
+                <div className="space-y-2 mb-5">
+                  <label className="text-sm text-gray-300 font-medium">Password</label>
+                  <div className="relative">
+                    <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+                    <input
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter password"
+                      className="w-full bg-[#0a0d14] border border-[#1a1f2e] rounded-xl px-12 py-3.5 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500/50 focus:ring-2 focus:ring-cyan-500/20 transition-all"
+                      onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
+                    />
+                  </div>
+                </div>
+
+                {/* Remember Me & Forgot Password */}
+                <div className="flex items-center justify-between mb-6">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="w-4 h-4 rounded border-[#1a1f2e] bg-[#0a0d14] text-cyan-600 focus:ring-2 focus:ring-cyan-500/20 cursor-pointer"
+                    />
+                    <span className="text-sm text-gray-400">Remember me</span>
+                  </label>
+                  <button className="text-sm text-cyan-400 hover:text-cyan-300 transition-colors">
+                    Forgot password?
+                  </button>
+                </div>
+
+                {/* Sign In Button */}
+                <Button
+                  onClick={handleLogin}
+                  className="w-full bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold py-3.5 rounded-xl shadow-lg shadow-cyan-500/20 transition-all"
+                >
+                  <Plane className="w-5 h-5 mr-2" />
+                  Sign In
+                </Button>
+
+                {/* Divider */}
+                <div className="my-6 flex items-center gap-4">
+                  <div className="flex-1 h-px bg-gradient-to-r from-transparent via-[#1a1f2e] to-transparent"></div>
+                  <span className="text-sm text-gray-500">or</span>
+                  <div className="flex-1 h-px bg-gradient-to-r from-transparent via-[#1a1f2e] to-transparent"></div>
+                </div>
+
+                {/* Create Account Button */}
+                <Button
+                  variant="outline"
+                  onClick={() => navigate('/register')}
+                  className="w-full border-cyan-500/30 bg-cyan-500/5 hover:bg-cyan-500/10 text-cyan-400 transition-all"
+                >
+                  <Building2 className="w-5 h-5 mr-2" />
+                  Create New Account
+                </Button>
+              </>
+            ) : (
+              <div className="text-center py-8">
+                <div className="w-16 h-16 bg-gradient-to-br from-emerald-500 to-green-600 rounded-full flex items-center justify-center mx-auto mb-4 shadow-lg shadow-emerald-500/20">
+                  <Users className="w-8 h-8 text-white" />
+                </div>
+                <h3 className="text-xl font-bold text-white mb-2">Authenticated!</h3>
+                <p className="text-gray-400 mb-6">Select an airline to continue →</p>
+                
+                {/* Logout Button */}
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    logoutAccount();
+                    setUserAirlines([]);
+                    toast.info('Logged out successfully');
+                  }}
+                  className="border-red-500/30 bg-red-500/5 hover:bg-red-500/10 text-red-400 transition-all"
+                >
+                  <LogOut className="w-5 h-5 mr-2" />
+                  Logout from Account
+                </Button>
+              </div>
+            )}
+          </Card>
+
+          {/* Right Column - Your Airlines */}
+          <Card className="bg-gradient-to-br from-[#0f1420]/90 via-[#1a1f2e]/90 to-[#0f1420]/90 border-[#1a1f2e] backdrop-blur-lg p-8">
+            <div className="mb-6">
+              <h2 className="text-2xl font-bold text-white mb-1">Your Airlines</h2>
+              <p className="text-sm text-gray-400">
+                {isAuthenticated 
+                  ? 'Select an airline to quick login' 
+                  : 'Sign in to see your airlines'}
+              </p>
+            </div>
+
+            {isAuthenticated && userAirlines.length > 0 ? (
+              <div className="space-y-3 mb-6">
+                {userAirlines.map((airline) => {
+                  const server = servers.find(s => s.id === airline.serverId);
+                  return (
+                    <Card
+                      key={airline.id}
+                      className="bg-gradient-to-br from-[#0a0d14] to-[#0f1420] border-[#1a1f2e] p-4 hover:border-cyan-500/40 transition-all cursor-pointer group"
+                      onClick={() => handleQuickLogin(airline)}
+                    >
+                      <div className="flex items-center gap-4">
+                        {/* Logo */}
+                        <div className="w-16 h-16 bg-gradient-to-br from-red-500 to-orange-600 rounded-xl flex items-center justify-center shadow-lg shadow-red-500/20 shrink-0">
+                          {airline.airline.logo ? (
+                            airline.airline.logo.startsWith('data:') ? (
+                              <img src={airline.airline.logo} alt="Logo" className="w-full h-full object-cover rounded-xl" />
+                            ) : (
+                              <span className="text-3xl">{airline.airline.logo}</span>
+                            )
+                          ) : (
+                            <Plane className="w-8 h-8 text-white" />
+                          )}
+                        </div>
+
+                        {/* Info */}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1">
+                            <h3 className="text-lg font-bold text-white truncate">{airline.airline.name}</h3>
+                            <Badge className="bg-cyan-500/20 text-cyan-400 border-cyan-500/30 text-xs">
+                              {server?.name || 'N4'}
+                            </Badge>
+                          </div>
+                          <div className="flex items-center gap-3 text-xs text-gray-400">
+                            <div className="flex items-center gap-1">
+                              <Building2 className="w-3.5 h-3.5" />
+                              <span>ICAO: {airline.airline.icao}</span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <Plane className="w-3.5 h-3.5" />
+                              <span>{airline.airline.hubAirport || 'JFK'}</span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <Calendar className="w-3.5 h-3.5" />
+                              <span>{server?.startYear || 2024}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Quick Login Button */}
+                        <Button
+                          size="sm"
+                          className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 shadow-lg shadow-cyan-500/20 opacity-0 group-hover:opacity-100 transition-opacity"
+                        >
+                          <LogIn className="w-4 h-4 mr-1" />
+                          Quick Login
+                        </Button>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-center py-12 mb-6">
+                <div className="w-16 h-16 bg-[#1a1f2e] rounded-full flex items-center justify-center mx-auto mb-4">
+                  <Plane className="w-8 h-8 text-gray-600" />
+                </div>
+                <h3 className="text-lg font-bold text-gray-400 mb-2">No Airlines Yet</h3>
+                <p className="text-sm text-gray-500">
+                  {isAuthenticated 
+                    ? 'Create your first airline to get started' 
+                    : 'Sign in to see your saved airlines'}
+                </p>
+              </div>
+            )}
+
+            {/* Create Another Airline */}
+            <Button
+              variant="outline"
+              onClick={() => navigate('/create-airline')}
+              disabled={!isAuthenticated}
+              className="w-full border-cyan-500/30 bg-cyan-500/5 hover:bg-cyan-500/10 text-cyan-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Plane className="w-5 h-5 mr-2" />
+              Create Another Airline
+            </Button>
+          </Card>
+        </div>
+
+        {/* Footer */}
+        <Footer className="mt-8" />
+      </div>
+    </div>
+  );
+}

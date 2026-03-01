@@ -1,0 +1,438 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+import { servers } from '../data/servers';
+import { Airport } from '../data/airports';
+import { Card } from '../components/ui/card';
+import { Button } from '../components/ui/button';
+import { Badge } from '../components/ui/badge';
+import { AirportMap } from '../components/AirportMap';
+import { LogoPicker } from '../components/LogoPicker';
+import { 
+  ArrowLeft,
+  Building2,
+  Globe,
+  Users,
+  Zap,
+  TrendingUp,
+  Upload,
+  Check,
+  Plane,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { ThemeToggle } from '../components/ThemeToggle';
+import { LanguageToggle } from '../components/LanguageToggle';
+import { Footer } from '../components/Footer';
+
+export function CreateAirline() {
+  const navigate = useNavigate();
+  const [step, setStep] = useState(1);
+  
+  // Step 1: Server Selection
+  const [selectedServer, setSelectedServer] = useState<string | null>(null);
+  
+  // Step 2: Airline Details
+  const [airlineName, setAirlineName] = useState('');
+  const [iataCode, setIataCode] = useState('');
+  const [icaoCode, setIcaoCode] = useState('');
+  const [logo, setLogo] = useState<File | null>(null);
+  const [logoPreview, setLogoPreview] = useState<string>('');
+  const [selectedAirport, setSelectedAirport] = useState<Airport | null>(null);
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setLogo(file);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setLogoPreview(reader.result as string);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleStep1Next = () => {
+    if (!selectedServer) {
+      toast.error('Please select a server');
+      return;
+    }
+    setStep(2);
+  };
+
+  const handleStep2Submit = () => {
+    if (!airlineName || !iataCode || !icaoCode || !selectedAirport) {
+      toast.error('Please fill in all airline information');
+      return;
+    }
+    if (iataCode.length !== 2) {
+      toast.error('IATA code must be exactly 2 characters');
+      return;
+    }
+    if (icaoCode.length !== 3) {
+      toast.error('ICAO code must be exactly 3 characters');
+      return;
+    }
+    
+    // Get existing saved airlines or initialize empty array
+    const savedAirlinesStr = localStorage.getItem('savedAirlines');
+    const savedAirlines = savedAirlinesStr ? JSON.parse(savedAirlinesStr) : [];
+    
+    // Create new airline data
+    const newAirline = {
+      id: Date.now().toString(),
+      serverId: selectedServer,
+      airline: {
+        name: airlineName,
+        iata: iataCode.toUpperCase(),
+        icao: icaoCode.toUpperCase(),
+        logo: logoPreview || null,
+        hubAirport: selectedAirport.code,
+      },
+      lastPlayed: new Date().toISOString(),
+    };
+    
+    // Add to saved airlines
+    savedAirlines.push(newAirline);
+    localStorage.setItem('savedAirlines', JSON.stringify(savedAirlines));
+    
+    // Set as current game state
+    localStorage.setItem('currentAirline', JSON.stringify(newAirline.airline));
+    localStorage.setItem('currentServer', selectedServer);
+    localStorage.setItem('isLoggedIn', 'true');
+    
+    // Also attempt to create airline in backend (PocketBase proxy)
+    (async () => {
+      try {
+        const colResp = await fetch('/api/pb/collections');
+        const colJson = await colResp.json();
+        let collName = 'airlines';
+        if (Array.isArray(colJson)) {
+          const found = colJson.find((c: any) => c.name === 'airlines' || c.name === 'companies' || c.name === 'companies_list');
+          if (found) collName = found.name;
+        } else if (colJson && colJson.items) {
+          const found = (colJson.items || []).find((c: any) => c.name === 'airlines' || c.name === 'companies');
+          if (found) collName = found.name;
+        }
+
+        await fetch(`/api/pb/collections/${collName}/records`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: airlineName,
+            iata: iataCode.toUpperCase(),
+            icao: icaoCode.toUpperCase(),
+            hub: selectedAirport.code,
+            createdBy: localStorage.getItem('userEmail') || null,
+          }),
+        });
+      } catch (err) {
+        console.error('Failed to create airline in backend:', err);
+      }
+    })();
+
+    toast.success('Airline created successfully!');
+    navigate('/dashboard');
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-[#0a0e1a] via-[#0f1420] to-[#1a1f2e] flex items-center justify-center p-6">
+      <div className={`w-full ${step === 2 ? 'max-w-6xl' : 'max-w-4xl'}`}>
+        {/* Header Logo */}
+        <div className="text-center mb-8">
+          <div className="flex items-center justify-center gap-3 mb-2">
+            <div className="w-12 h-12 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-2xl flex items-center justify-center shadow-2xl shadow-cyan-500/30">
+              <Plane className="w-6 h-6 text-white" />
+            </div>
+            <h1 className="text-3xl font-black bg-gradient-to-r from-cyan-400 via-blue-400 to-cyan-400 bg-clip-text text-transparent pb-1" style={{ lineHeight: '1.3' }}>
+              Flight Manager: PRO
+            </h1>
+          </div>
+        </div>
+
+        {/* Progress Steps */}
+        <div className="mb-8">
+          <div className="flex items-center justify-center gap-4">
+            <div className="flex items-center">
+              <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold ${
+                step >= 1 ? 'bg-cyan-500 text-white' : 'bg-gray-700 text-gray-400'
+              }`}>
+                {step > 1 ? <Check className="w-5 h-5" /> : '1'}
+              </div>
+              <span className={`ml-2 ${step >= 1 ? 'text-white' : 'text-gray-500'}`}>Server</span>
+            </div>
+            <div className={`w-16 h-0.5 ${step >= 2 ? 'bg-cyan-500' : 'bg-gray-700'}`} />
+            <div className="flex items-center">
+              <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold ${
+                step >= 2 ? 'bg-cyan-500 text-white' : 'bg-gray-700 text-gray-400'
+              }`}>
+                2
+              </div>
+              <span className={`ml-2 ${step >= 2 ? 'text-white' : 'text-gray-500'}`}>Airline</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Step 1: Select Server */}
+        {step === 1 && (
+          <Card className="bg-[#0f1420] border-[#1a1f2e] p-8">
+            <div className="text-center mb-8">
+              <h1 className="text-4xl font-bold text-white mb-2">Select Server</h1>
+              <p className="text-gray-400">Choose your game world</p>
+            </div>
+
+            <div className="space-y-4 mb-8">
+              {servers.map((server) => (
+                <Card
+                  key={server.id}
+                  onClick={() => server.status !== 'full' && setSelectedServer(server.id)}
+                  className={`p-6 cursor-pointer transition-all ${
+                    selectedServer === server.id
+                      ? 'bg-cyan-500/10 border-cyan-500'
+                      : server.status === 'full'
+                        ? 'bg-[#1a1f2e] border-[#2a2f3e] opacity-50 cursor-not-allowed'
+                        : 'bg-[#1a1f2e] border-[#2a2f3e] hover:border-cyan-500/30'
+                  }`}
+                >
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-3 mb-2">
+                        <h3 className="text-xl font-bold text-white">{server.name}</h3>
+                        <Badge
+                          className={
+                            server.status === 'online'
+                              ? 'bg-green-500/20 text-green-400 border-green-500/50'
+                              : server.status === 'full'
+                                ? 'bg-red-500/20 text-red-400 border-red-500/50'
+                                : 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50'
+                          }
+                        >
+                          {server.status === 'online' ? 'Online' : server.status === 'full' ? 'Full' : 'Maintenance'}
+                        </Badge>
+                        <Badge
+                          className={
+                            server.difficulty === 'easy'
+                              ? 'bg-green-500/20 text-green-400 border-green-500/50'
+                              : server.difficulty === 'hard'
+                                ? 'bg-red-500/20 text-red-400 border-red-500/50'
+                                : 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50'
+                          }
+                        >
+                          {server.difficulty.toUpperCase()}
+                        </Badge>
+                      </div>
+                      <p className="text-gray-400 text-sm mb-4">{server.description}</p>
+                      <div className="grid grid-cols-4 gap-4">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
+                            <Globe className="w-3 h-3" />
+                            Region
+                          </div>
+                          <div className="text-sm text-white font-medium">{server.region}</div>
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
+                            <Users className="w-3 h-3" />
+                            Players
+                          </div>
+                          <div className="text-sm text-white font-medium">
+                            {server.playerCount}/{server.maxPlayers}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
+                            <TrendingUp className="w-3 h-3" />
+                            Year
+                          </div>
+                          <div className="text-sm text-white font-medium">{server.currentYear}</div>
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
+                            <Zap className="w-3 h-3" />
+                            Speed
+                          </div>
+                          <div className="text-sm text-white font-medium">{server.speed}</div>
+                        </div>
+                      </div>
+                    </div>
+                    {selectedServer === server.id && (
+                      <div className="ml-4">
+                        <div className="w-6 h-6 rounded-full bg-cyan-500 flex items-center justify-center">
+                          <Check className="w-4 h-4 text-white" />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              ))}
+            </div>
+
+            <div className="flex gap-4">
+              <Button
+                variant="outline"
+                onClick={() => navigate('/login')}
+                className="flex-1 border-gray-600 text-gray-300 hover:bg-gray-800"
+              >
+                <ArrowLeft className="w-5 h-5 mr-2" />
+                Back to Login
+              </Button>
+              <Button
+                onClick={handleStep1Next}
+                disabled={!selectedServer}
+                className="flex-1 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Next Step
+                <Plane className="w-5 h-5 ml-2" />
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {/* Step 2: Create Airline */}
+        {step === 2 && (
+          <Card className="bg-[#0f1420] border-[#1a1f2e] p-8">
+            <div className="text-center mb-8">
+              <h1 className="text-4xl font-bold text-white mb-2">Create Your Airline</h1>
+              <p className="text-gray-400">Set up your aviation company</p>
+            </div>
+
+            <div className="space-y-6">
+              {/* Logo Picker */}
+              <div>
+                <label className="text-sm text-gray-400 mb-3 block">Airline Logo *</label>
+                <LogoPicker
+                  currentLogo={logoPreview}
+                  onLogoSelect={(logo) => setLogoPreview(logo)}
+                  onFileUpload={(file, preview) => {
+                    setLogo(file);
+                    setLogoPreview(preview);
+                  }}
+                />
+              </div>
+
+              {/* Airline Name */}
+              <div>
+                <label className="text-sm text-gray-400 mb-2 block">Airline Name *</label>
+                <div className="relative">
+                  <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
+                  <input
+                    type="text"
+                    value={airlineName}
+                    onChange={(e) => setAirlineName(e.target.value)}
+                    placeholder="e.g., Pacific Airways"
+                    className="w-full bg-[#1a1f2e] border border-[#2a2f3e] rounded-lg pl-11 pr-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                {/* IATA Code */}
+                <div>
+                  <label className="text-sm text-gray-400 mb-2 block">IATA Code *</label>
+                  <input
+                    type="text"
+                    value={iataCode}
+                    onChange={(e) => setIataCode(e.target.value.toUpperCase())}
+                    placeholder="e.g., PA"
+                    maxLength={2}
+                    className="w-full bg-[#1a1f2e] border border-[#2a2f3e] rounded-lg px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 uppercase"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">2 characters (e.g., AA, BA, LH)</p>
+                </div>
+
+                {/* ICAO Code */}
+                <div>
+                  <label className="text-sm text-gray-400 mb-2 block">ICAO Code *</label>
+                  <input
+                    type="text"
+                    value={icaoCode}
+                    onChange={(e) => setIcaoCode(e.target.value.toUpperCase())}
+                    placeholder="e.g., PAC"
+                    maxLength={3}
+                    className="w-full bg-[#1a1f2e] border border-[#2a2f3e] rounded-lg px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 uppercase"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">3 characters (e.g., AAL, BAW, DLH)</p>
+                </div>
+              </div>
+
+              {/* Hub Airport */}
+              <div>
+                <label className="text-sm text-gray-400 mb-2 block">Hub Airport (Headquarters) *</label>
+                <p className="text-xs text-gray-500 mb-4">Select your airline's main base of operations on the map below</p>
+                
+                {/* Airport Map */}
+                <AirportMap
+                  onSelectAirport={(airport) => setSelectedAirport(airport)}
+                  selectedAirport={selectedAirport}
+                />
+              </div>
+
+              {/* Preview */}
+              {airlineName && iataCode && icaoCode && (
+                <Card className="bg-[#1a1f2e] border-cyan-500/30 p-4">
+                  <div className="text-sm text-gray-400 mb-2">Preview:</div>
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 rounded-xl bg-[#0f1420] flex items-center justify-center overflow-hidden">
+                      {logoPreview ? (
+                        logoPreview.startsWith('data:image') ? (
+                          <img src={logoPreview} alt="Logo" className="w-full h-full object-cover" />
+                        ) : logoPreview.startsWith('<svg') ? (
+                          <div 
+                            className="w-full h-full"
+                            dangerouslySetInnerHTML={{ __html: logoPreview }}
+                          />
+                        ) : (
+                          <span className="text-3xl">{logoPreview}</span>
+                        )
+                      ) : (
+                        <Plane className="w-8 h-8 text-gray-600" />
+                      )}
+                    </div>
+                    <div>
+                      <div className="text-lg font-bold text-white">{airlineName}</div>
+                      <div className="text-sm text-gray-400">
+                        {iataCode} / {icaoCode}
+                      </div>
+                      <div className="text-xs text-cyan-400">
+                        {servers.find(s => s.id === selectedServer)?.name} • {servers.find(s => s.id === selectedServer)?.currentYear}
+                      </div>
+                    </div>
+                  </div>
+                </Card>
+              )}
+
+              <div className="flex gap-4 pt-4">
+                <Button
+                  variant="outline"
+                  onClick={() => setStep(1)}
+                  className="flex-1 border-gray-600 text-gray-300 hover:bg-gray-800"
+                >
+                  <ArrowLeft className="w-5 h-5 mr-2" />
+                  Back
+                </Button>
+                <Button
+                  onClick={handleStep2Submit}
+                  className="flex-1 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700"
+                >
+                  Create Airline
+                  <Check className="w-5 h-5 ml-2" />
+                </Button>
+              </div>
+            </div>
+          </Card>
+        )}
+
+        {/* Footer */}
+        <Footer />
+      </div>
+
+      {/* Theme Toggle */}
+      <div className="absolute top-6 right-6">
+        <ThemeToggle />
+      </div>
+
+      {/* Language Toggle */}
+      <div className="absolute top-6 left-6">
+        <LanguageToggle />
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,10 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Vary: Origin
+X-Content-Type-Options: nosniff
+X-Frame-Options: SAMEORIGIN
+X-Xss-Protection: 1; mode=block
+Date: Sat, 28 Feb 2026 21:40:29 GMT
+Content-Length: 258
+
+{"collectionId":"pbc_3287471486","collectionName":"worlds","created":"2026-02-28 21:40:29.536Z","day":1,"id":"s7et2pqvy88oirc","last_tick_at":"","name":"Test Server","paused":false,"tick_interval_minutes":30,"updated":"2026-02-28 21:40:29.536Z","year":1950}
