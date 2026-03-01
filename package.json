@@ -1,6 +1,6 @@
 {
   "name": "flightmanager-pro",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha",
   "description": "FlightManager:PRO — browser game to manage an airline and compete in worlds",
   "main": "server.js",
   "scripts": {

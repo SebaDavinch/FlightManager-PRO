@@ -1,7 +1,7 @@
 {
   "name": "flight-manager-pro",
   "private": true,
-  "version": "1.2.2",
+  "version": "0.1.0-alpha",
   "type": "module",
   "description": "Flight Manager: PRO - Airline Management Simulator Game",
   "scripts": {
