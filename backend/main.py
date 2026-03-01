@@ -256,6 +256,37 @@ REFERENCE_DEMAND_PAIRS: List[Dict[str, Any]] = [
 ]
 
 
+def _estimate_turnaround_minutes(rec: Dict[str, Any]) -> int:
+    try:
+        seats = int(rec.get('seats') or 0)
+    except Exception:
+        seats = 0
+    try:
+        range_km = float(rec.get('range_km') or 0)
+    except Exception:
+        range_km = 0.0
+
+    if range_km <= 2000:
+        base = 40
+    elif range_km <= 5000:
+        base = 55
+    elif range_km <= 9000:
+        base = 75
+    elif range_km <= 13000:
+        base = 95
+    else:
+        base = 115
+
+    if seats >= 300:
+        base += 15
+    elif seats >= 200:
+        base += 10
+    elif seats <= 100 and seats > 0:
+        base -= 5
+
+    return int(max(30, min(180, base)))
+
+
 def _fuel_world_key(world: str) -> str:
     return str(_resolve_world_id(world) or world or 'default')
 
@@ -643,10 +674,19 @@ def _lookup_airport_demand(origin: str, destination: str, world: str = None):
         items = _get_airport_demand_items(world_id=(_resolve_world_id(world) if world else None))
         o = str(origin or '').upper().strip()
         d = str(destination or '').upper().strip()
+        pair_key = f'{o}-{d}' if o and d else ''
+        reverse_pair_key = f'{d}-{o}' if o and d else ''
         for it in (items or []):
             i_o = str(it.get('origin') or it.get('Origin') or '').upper().strip()
             i_d = str(it.get('destination') or it.get('Destination') or '').upper().strip()
+            i_pair = str(it.get('pair_key') or '').upper().strip()
             if i_o == o and i_d == d:
+                val = it.get('passengers') or it.get('demand') or it.get('value')
+                try:
+                    return float(val)
+                except Exception:
+                    return 0.0
+            if i_pair and (i_pair == pair_key or i_pair == reverse_pair_key):
                 val = it.get('passengers') or it.get('demand') or it.get('value')
                 try:
                     return float(val)
@@ -770,14 +810,22 @@ def _compute_route_economics(
         demand_items = _get_airport_demand_items(world_id=(_resolve_world_id(world) if world else None))
         origin_key = str(origin or '').upper().strip()
         destination_key = str(destination or '').upper().strip()
+        pair_key = f'{origin_key}-{destination_key}' if origin_key and destination_key else ''
+        reverse_pair_key = f'{destination_key}-{origin_key}' if origin_key and destination_key else ''
         reverse_record = None
         for it in (demand_items or []):
             i_o = str(it.get('origin') or it.get('Origin') or '').upper().strip()
             i_d = str(it.get('destination') or it.get('Destination') or '').upper().strip()
+            i_pair = str(it.get('pair_key') or '').upper().strip()
             if i_o == origin_key and i_d == destination_key:
                 demand_record = it
                 break
             if i_o == destination_key and i_d == origin_key and reverse_record is None:
+                reverse_record = it
+            if i_pair and i_pair == pair_key:
+                demand_record = it
+                break
+            if i_pair and i_pair == reverse_pair_key and reverse_record is None:
                 reverse_record = it
         if demand_record is None:
             demand_record = reverse_record
@@ -1741,15 +1789,41 @@ def _seed_aircraft_types_if_needed(force: bool = False) -> int:
     except Exception:
         return 0
 
-    existing_models = {str(i.get('model') or '').strip().lower() for i in (existing or []) if i.get('model')}
-    if existing_models and not force:
-        return 0
+    existing_by_model = {
+        str(i.get('model') or '').strip().lower(): i
+        for i in (existing or [])
+        if i.get('model')
+    }
+    existing_models = set(existing_by_model.keys())
 
-    created = 0
+    upserted = 0
     for rec in REFERENCE_AIRCRAFT_TYPES:
         model_key = str(rec.get('model') or '').strip().lower()
+        turnaround = int(rec.get('turnaround') or _estimate_turnaround_minutes(rec))
+
         if model_key in existing_models:
+            if not force:
+                # For existing records, backfill missing critical fields.
+                current = existing_by_model.get(model_key) or {}
+                patch: Dict[str, Any] = {}
+                for fld in (
+                    'manufacturer', 'seats', 'range_km', 'cruise_speed_kts', 'fuel_burn_per_hr',
+                    'base_acquisition_cost', 'production_start_year', 'production_end_year', 'lifespan_years', 'turnaround'
+                ):
+                    cv = current.get(fld)
+                    if cv in (None, '', 0):
+                        if fld == 'turnaround':
+                            patch[fld] = turnaround
+                        else:
+                            patch[fld] = rec.get(fld)
+                if patch:
+                    try:
+                        pocketbase_client.update_record('aircraft_types', str(current.get('id')), patch)
+                        upserted += 1
+                    except Exception:
+                        pass
             continue
+
         payload = {
             'model': rec.get('model'),
             'manufacturer': rec.get('manufacturer'),
@@ -1761,11 +1835,12 @@ def _seed_aircraft_types_if_needed(force: bool = False) -> int:
             'production_start_year': int(rec.get('production_start_year') or 1950),
             'production_end_year': int(rec.get('production_end_year') or 2026),
             'lifespan_years': int(rec.get('lifespan_years') or DEFAULT_LIFESPAN_YEARS),
+            'turnaround': turnaround,
         }
         try:
             pocketbase_client.create_record('aircraft_types', payload)
             existing_models.add(model_key)
-            created += 1
+            upserted += 1
         except Exception:
             try:
                 pocketbase_client.create_record('aircraft_types', {
@@ -1778,12 +1853,13 @@ def _seed_aircraft_types_if_needed(force: bool = False) -> int:
                     'base_acquisition_cost': payload.get('base_acquisition_cost'),
                     'production_start_year': payload.get('production_start_year'),
                     'production_end_year': payload.get('production_end_year'),
+                    'turnaround': payload.get('turnaround'),
                 })
                 existing_models.add(model_key)
-                created += 1
+                upserted += 1
             except Exception:
                 continue
-    return created
+    return upserted
 
 
 def _seed_airport_demand_if_needed(force: bool = False) -> int:
