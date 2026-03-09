@@ -1,468 +1,623 @@
-import { useContext, useState } from 'react';
-import { GameContext } from '../contexts/GameContext';
-import { useLanguage } from '../contexts/LanguageContext';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
-import { Badge } from '../components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router';
+import { motion, AnimatePresence } from 'motion/react';
 import { Button } from '../components/ui/button';
-import { ReportPlayerModal } from '../components/ReportPlayerModal';
-import { PlayerProfileModal } from '../components/PlayerProfileModal';
-import type { PlayerProfileData } from '../components/PlayerProfileModal';
+import { Badge } from '../components/ui/badge';
+import { Card } from '../components/ui/card';
+import { Input } from '../components/ui/input';
 import {
   Trophy,
+  Search,
+  ArrowLeft,
+  Home,
+  Crown,
   TrendingUp,
   DollarSign,
   Plane,
-  Award,
-  Medal,
-  Crown,
+  Route,
+  Users,
   Star,
-  ArrowUp,
-  ArrowDown,
-  Minus,
-  Flag,
+  Globe,
+  ChevronDown,
+  ChevronUp,
+  Timer,
+  ArrowUpDown,
+  Sparkles,
+  Medal,
+  Filter,
+  X,
+  Eye,
+  ExternalLink,
+  BarChart3,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { Footer } from '../components/Footer';
+
+// Ranking categories
+type RankingCategory = 'netWorth' | 'revenue' | 'fleetSize' | 'routes' | 'passengers' | 'reputation';
 
 interface LeaderboardEntry {
   rank: number;
-  previousRank: number;
   airlineName: string;
-  iataCode: string;
-  icaoCode: string;
-  logo: string;
-  hq: string;
-  value: number;
-  fleet: number;
-  routes: number;
-  passengers: number;
+  iata: string;
+  icao: string;
+  ownerNickname: string;
+  logo: string; // emoji placeholder
+  serverId: string;
+  serverName: string;
+  serverRegion: string;
+  regionColor: string;
+  netWorth: number;
+  monthlyRevenue: number;
+  fleetSize: number;
+  totalRoutes: number;
+  totalPassengers: number;
   reputation: number;
+  founded: string;
   allianceName?: string;
+  allianceTag?: string;
+  trend: 'up' | 'down' | 'stable';
+  trendDelta: number;
+  country: string;
 }
 
+const servers = [
+  { id: 'all', name: 'All Servers', region: 'Global', color: 'cyan' },
+  { id: 'eu-1', name: 'Europe Central', region: 'Europe', color: 'blue' },
+  { id: 'us-east', name: 'US East Coast', region: 'Americas', color: 'purple' },
+  { id: 'asia-1', name: 'Asia Pacific', region: 'Asia', color: 'orange' },
+  { id: 'us-west', name: 'US West Coast', region: 'Americas', color: 'purple' },
+  { id: 'sa-1', name: 'South America', region: 'Americas', color: 'purple' },
+  { id: 'oceania', name: 'Oceania', region: 'Oceania', color: 'amber' },
+];
+
+const categoryConfig: Record<RankingCategory, { label: string; icon: any; color: string; format: (v: number) => string; suffix?: string }> = {
+  netWorth: { label: 'Net Worth', icon: DollarSign, color: 'emerald', format: (v) => `$${(v / 1e6).toFixed(1)}M` },
+  revenue: { label: 'Monthly Revenue', icon: TrendingUp, color: 'green', format: (v) => `$${(v / 1e6).toFixed(1)}M` },
+  fleetSize: { label: 'Fleet Size', icon: Plane, color: 'cyan', format: (v) => `${v}`, suffix: ' aircraft' },
+  routes: { label: 'Total Routes', icon: Route, color: 'blue', format: (v) => `${v}`, suffix: ' routes' },
+  passengers: { label: 'Passengers', icon: Users, color: 'purple', format: (v) => v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : `${(v / 1e3).toFixed(0)}K` },
+  reputation: { label: 'Reputation', icon: Star, color: 'amber', format: (v) => `${v.toFixed(1)}`, suffix: ' / 100' },
+};
+
+// Generate mock leaderboard data
+function generateMockData(): LeaderboardEntry[] {
+  const airlines: Omit<LeaderboardEntry, 'rank'>[] = [
+    { airlineName: 'Global Wings', iata: 'GW', icao: 'GLW', ownerNickname: 'SkyKing', logo: '🦅', serverId: 'eu-1', serverName: 'Europe Central', serverRegion: 'Europe', regionColor: 'blue', netWorth: 842000000, monthlyRevenue: 67000000, fleetSize: 127, totalRoutes: 89, totalPassengers: 4200000, reputation: 94.2, founded: 'Jan 2020', allianceName: 'Star Alliance', allianceTag: 'SA', trend: 'up', trendDelta: 3, country: '🇺🇸' },
+    { airlineName: 'SkyMasters Intl', iata: 'SM', icao: 'SKM', ownerNickname: 'AviatorPro', logo: '✈️', serverId: 'eu-1', serverName: 'Europe Central', serverRegion: 'Europe', regionColor: 'blue', netWorth: 756000000, monthlyRevenue: 58000000, fleetSize: 112, totalRoutes: 76, totalPassengers: 3800000, reputation: 91.8, founded: 'Jan 2020', allianceName: 'oneworld', allianceTag: 'OW', trend: 'up', trendDelta: 1, country: '🇬🇧' },
+    { airlineName: 'Pacific Express', iata: 'PX', icao: 'PAX', ownerNickname: 'TokyoFlyer', logo: '🌸', serverId: 'asia-1', serverName: 'Asia Pacific', serverRegion: 'Asia', regionColor: 'orange', netWorth: 689000000, monthlyRevenue: 52000000, fleetSize: 98, totalRoutes: 64, totalPassengers: 5100000, reputation: 88.4, founded: 'Feb 2020', trend: 'down', trendDelta: -2, country: '🇯🇵' },
+    { airlineName: 'Eagle Air', iata: 'EA', icao: 'EAR', ownerNickname: 'FreeBird', logo: '🦅', serverId: 'us-east', serverName: 'US East Coast', serverRegion: 'Americas', regionColor: 'purple', netWorth: 634000000, monthlyRevenue: 49000000, fleetSize: 95, totalRoutes: 71, totalPassengers: 3500000, reputation: 90.1, founded: 'Dec 2019', allianceName: 'SkyTeam', allianceTag: 'ST', trend: 'up', trendDelta: 5, country: '🇺🇸' },
+    { airlineName: 'Aurora Airlines', iata: 'AR', icao: 'AUR', ownerNickname: 'NorthStar', logo: '🌌', serverId: 'eu-1', serverName: 'Europe Central', serverRegion: 'Europe', regionColor: 'blue', netWorth: 598000000, monthlyRevenue: 44000000, fleetSize: 83, totalRoutes: 58, totalPassengers: 2900000, reputation: 92.7, founded: 'Jan 2020', allianceName: 'Star Alliance', allianceTag: 'SA', trend: 'stable', trendDelta: 0, country: '🇳🇴' },
+    { airlineName: 'Condor Premium', iata: 'CP', icao: 'CPN', ownerNickname: 'LuftHans', logo: '🦅', serverId: 'eu-1', serverName: 'Europe Central', serverRegion: 'Europe', regionColor: 'blue', netWorth: 567000000, monthlyRevenue: 42000000, fleetSize: 77, totalRoutes: 55, totalPassengers: 2700000, reputation: 89.5, founded: 'Jan 2020', trend: 'up', trendDelta: 2, country: '🇩🇪' },
+    { airlineName: 'Outback Airways', iata: 'OA', icao: 'OBA', ownerNickname: 'KangarooJet', logo: '🦘', serverId: 'oceania', serverName: 'Oceania', serverRegion: 'Oceania', regionColor: 'amber', netWorth: 423000000, monthlyRevenue: 31000000, fleetSize: 64, totalRoutes: 42, totalPassengers: 1800000, reputation: 86.3, founded: 'Jan 2020', trend: 'up', trendDelta: 8, country: '🇦🇺' },
+    { airlineName: 'Samba Air', iata: 'SB', icao: 'SAB', ownerNickname: 'CarnavalPilot', logo: '🎭', serverId: 'sa-1', serverName: 'South America', serverRegion: 'Americas', regionColor: 'purple', netWorth: 312000000, monthlyRevenue: 24000000, fleetSize: 52, totalRoutes: 35, totalPassengers: 1500000, reputation: 83.9, founded: 'Feb 2020', allianceName: 'SkyTeam', allianceTag: 'ST', trend: 'up', trendDelta: 4, country: '🇧🇷' },
+    { airlineName: 'Dragon Air Express', iata: 'DX', icao: 'DRX', ownerNickname: 'ShenLong', logo: '🐉', serverId: 'asia-1', serverName: 'Asia Pacific', serverRegion: 'Asia', regionColor: 'orange', netWorth: 521000000, monthlyRevenue: 39000000, fleetSize: 88, totalRoutes: 61, totalPassengers: 4800000, reputation: 87.1, founded: 'Jan 2020', allianceName: 'oneworld', allianceTag: 'OW', trend: 'down', trendDelta: -1, country: '🇨🇳' },
+    { airlineName: 'FreedomJet', iata: 'FJ', icao: 'FRJ', ownerNickname: 'LibertyFlyer', logo: '🗽', serverId: 'us-west', serverName: 'US West Coast', serverRegion: 'Americas', regionColor: 'purple', netWorth: 489000000, monthlyRevenue: 36000000, fleetSize: 73, totalRoutes: 52, totalPassengers: 2400000, reputation: 85.6, founded: 'Dec 2019', trend: 'stable', trendDelta: 0, country: '🇺🇸' },
+    { airlineName: 'Nordic Wings', iata: 'NW', icao: 'NWG', ownerNickname: 'VikingAir', logo: '⚔️', serverId: 'eu-1', serverName: 'Europe Central', serverRegion: 'Europe', regionColor: 'blue', netWorth: 445000000, monthlyRevenue: 33000000, fleetSize: 66, totalRoutes: 47, totalPassengers: 2200000, reputation: 91.0, founded: 'Jan 2020', allianceName: 'Star Alliance', allianceTag: 'SA', trend: 'up', trendDelta: 6, country: '🇸🇪' },
+    { airlineName: 'Maple Leaf Air', iata: 'ML', icao: 'MLA', ownerNickname: 'CanuckPilot', logo: '🍁', serverId: 'us-east', serverName: 'US East Coast', serverRegion: 'Americas', regionColor: 'purple', netWorth: 398000000, monthlyRevenue: 29000000, fleetSize: 61, totalRoutes: 44, totalPassengers: 1900000, reputation: 88.2, founded: 'Jan 2020', trend: 'up', trendDelta: 3, country: '🇨🇦' },
+    { airlineName: 'Desert Falcon', iata: 'DF', icao: 'DSF', ownerNickname: 'SandstormAce', logo: '🏜️', serverId: 'asia-1', serverName: 'Asia Pacific', serverRegion: 'Asia', regionColor: 'orange', netWorth: 378000000, monthlyRevenue: 28000000, fleetSize: 55, totalRoutes: 38, totalPassengers: 1600000, reputation: 84.7, founded: 'Feb 2020', trend: 'up', trendDelta: 7, country: '🇦🇪' },
+    { airlineName: 'Alpine Express', iata: 'AX', icao: 'AEX', ownerNickname: 'SwissCheese', logo: '🏔️', serverId: 'eu-1', serverName: 'Europe Central', serverRegion: 'Europe', regionColor: 'blue', netWorth: 356000000, monthlyRevenue: 26000000, fleetSize: 48, totalRoutes: 33, totalPassengers: 1400000, reputation: 93.5, founded: 'Mar 2020', allianceName: 'Star Alliance', allianceTag: 'SA', trend: 'stable', trendDelta: 0, country: '🇨🇭' },
+    { airlineName: 'Lotus Airlines', iata: 'LA', icao: 'LOT', ownerNickname: 'SaigonJet', logo: '🪷', serverId: 'asia-1', serverName: 'Asia Pacific', serverRegion: 'Asia', regionColor: 'orange', netWorth: 289000000, monthlyRevenue: 22000000, fleetSize: 43, totalRoutes: 29, totalPassengers: 2100000, reputation: 82.1, founded: 'Feb 2020', trend: 'up', trendDelta: 9, country: '🇻🇳' },
+    { airlineName: 'Copa del Cielo', iata: 'CC', icao: 'CDC', ownerNickname: 'TangoAir', logo: '⚽', serverId: 'sa-1', serverName: 'South America', serverRegion: 'Americas', regionColor: 'purple', netWorth: 267000000, monthlyRevenue: 20000000, fleetSize: 40, totalRoutes: 27, totalPassengers: 1100000, reputation: 81.4, founded: 'Mar 2020', trend: 'down', trendDelta: -3, country: '🇦🇷' },
+    { airlineName: 'Kiwi Air NZ', iata: 'KI', icao: 'KNZ', ownerNickname: 'AllBlacks', logo: '🥝', serverId: 'oceania', serverName: 'Oceania', serverRegion: 'Oceania', regionColor: 'amber', netWorth: 234000000, monthlyRevenue: 17000000, fleetSize: 35, totalRoutes: 24, totalPassengers: 900000, reputation: 87.8, founded: 'Feb 2020', trend: 'up', trendDelta: 4, country: '🇳🇿' },
+    { airlineName: 'Sunset Airlines', iata: 'SS', icao: 'SUN', ownerNickname: 'CaliforniaDream', logo: '🌅', serverId: 'us-west', serverName: 'US West Coast', serverRegion: 'Americas', regionColor: 'purple', netWorth: 412000000, monthlyRevenue: 30000000, fleetSize: 59, totalRoutes: 41, totalPassengers: 2000000, reputation: 86.9, founded: 'Jan 2020', allianceName: 'oneworld', allianceTag: 'OW', trend: 'up', trendDelta: 2, country: '🇺🇸' },
+    { airlineName: 'Monsoon Jet', iata: 'MJ', icao: 'MSJ', ownerNickname: 'MumbaiExpress', logo: '🌧️', serverId: 'asia-1', serverName: 'Asia Pacific', serverRegion: 'Asia', regionColor: 'orange', netWorth: 345000000, monthlyRevenue: 25000000, fleetSize: 50, totalRoutes: 36, totalPassengers: 3200000, reputation: 80.5, founded: 'Mar 2020', trend: 'up', trendDelta: 11, country: '🇮🇳' },
+    { airlineName: 'Polar Express', iata: 'PE', icao: 'PLX', ownerNickname: 'ArcticFox', logo: '❄️', serverId: 'eu-1', serverName: 'Europe Central', serverRegion: 'Europe', regionColor: 'blue', netWorth: 310000000, monthlyRevenue: 23000000, fleetSize: 46, totalRoutes: 31, totalPassengers: 1300000, reputation: 90.3, founded: 'Feb 2020', trend: 'down', trendDelta: -1, country: '🇫🇮' },
+  ];
+  return airlines.map((a, i) => ({ ...a, rank: i + 1 }));
+}
+
+const allData = generateMockData();
+
 export function Leaderboard() {
-  const gameContext = useContext(GameContext);
-  const { t } = useLanguage();
-  const [selectedTab, setSelectedTab] = useState('networth');
-  const [reportModalOpen, setReportModalOpen] = useState(false);
-  const [reportPlayerData, setReportPlayerData] = useState<{ name: string; id: string }>({ name: '', id: '' });
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [profilePlayerData, setProfilePlayerData] = useState<PlayerProfileData | null>(null);
+  const navigate = useNavigate();
+  const [category, setCategory] = useState<RankingCategory>('netWorth');
+  const [selectedServer, setSelectedServer] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortAsc, setSortAsc] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const [expandedRow, setExpandedRow] = useState<string | null>(null);
 
-  if (!gameContext) {
-    return null;
-  }
+  const catConfig = categoryConfig[category];
 
-  const { gameState } = gameContext;
+  // Sort & filter data
+  const sortedData = useMemo(() => {
+    let data = [...allData];
 
-  const handleReportPlayer = (playerName: string, playerId: string) => {
-    setReportPlayerData({ name: playerName, id: playerId });
-    setReportModalOpen(true);
+    // Filter by server
+    if (selectedServer !== 'all') {
+      data = data.filter((d) => d.serverId === selectedServer);
+    }
+
+    // Filter by search
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      data = data.filter(
+        (d) =>
+          d.airlineName.toLowerCase().includes(q) ||
+          d.ownerNickname.toLowerCase().includes(q) ||
+          d.iata.toLowerCase().includes(q) ||
+          d.icao.toLowerCase().includes(q) ||
+          d.allianceName?.toLowerCase().includes(q) ||
+          d.serverName.toLowerCase().includes(q)
+      );
+    }
+
+    // Sort by category
+    const key = category === 'revenue' ? 'monthlyRevenue' : category;
+    data.sort((a, b) => {
+      const aVal = (a as any)[key];
+      const bVal = (b as any)[key];
+      return sortAsc ? aVal - bVal : bVal - aVal;
+    });
+
+    // Re-rank
+    return data.map((d, i) => ({ ...d, rank: i + 1 }));
+  }, [category, selectedServer, searchQuery, sortAsc]);
+
+  // Podium (top 3)
+  const podium = sortedData.slice(0, 3);
+  const rest = sortedData.slice(3);
+
+  const getRankMedal = (rank: number) => {
+    if (rank === 1) return { color: 'text-yellow-400', bg: 'bg-yellow-500/15 border-yellow-500/30', gradient: 'from-yellow-500/20 to-amber-500/10' };
+    if (rank === 2) return { color: 'text-gray-300', bg: 'bg-gray-400/15 border-gray-400/30', gradient: 'from-gray-400/20 to-slate-500/10' };
+    if (rank === 3) return { color: 'text-amber-600', bg: 'bg-amber-700/15 border-amber-700/30', gradient: 'from-amber-700/20 to-orange-700/10' };
+    return { color: 'text-gray-500', bg: '', gradient: '' };
   };
 
-  const handleViewProfile = (entry: LeaderboardEntry) => {
-    // Конвертируем LeaderboardEntry в PlayerProfileData
-    const profileData: PlayerProfileData = {
-      airlineName: entry.airlineName,
-      iataCode: entry.iataCode,
-      icaoCode: entry.icaoCode,
-      logo: entry.logo,
-      hq: entry.hq,
-      rank: entry.rank,
-      netWorth: entry.value,
-      cash: entry.value * 0.8, // Mock: примерно 80% от net worth
-      fleetSize: entry.fleet,
-      routeCount: entry.routes,
-      totalPassengers: entry.passengers,
-      reputation: entry.reputation,
-      allianceName: entry.allianceName,
-      founded: `${2020 + Math.floor(Math.random() * 5)}`, // Mock: год основания
-      serverId: 'Server-01', // Mock: ID сервера
+  const getRegionBadge = (color: string) => {
+    const colors: Record<string, string> = {
+      blue: 'bg-blue-500/15 text-blue-400 border-blue-500/25',
+      purple: 'bg-purple-500/15 text-purple-400 border-purple-500/25',
+      orange: 'bg-orange-500/15 text-orange-400 border-orange-500/25',
+      amber: 'bg-amber-500/15 text-amber-400 border-amber-500/25',
+      cyan: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/25',
     };
-    setProfilePlayerData(profileData);
-    setProfileModalOpen(true);
+    return colors[color] || colors.cyan;
   };
 
-  // Mock data для демонстрации (в реальной игре это будут данные с сервера)
-  const generateMockLeaderboard = (sortBy: string): LeaderboardEntry[] => {
-    const airlines = [
-      { name: gameState.airline.name, iata: gameState.airline.iata, icao: gameState.airline.icao, logo: gameState.airline.logo || '✈️', hq: gameState.airline.hubAirport },
-      { name: 'SkyHigh Airways', iata: 'SH', icao: 'SKY', logo: '🌤️', hq: 'LHR' },
-      { name: 'Global Wings', iata: 'GW', icao: 'GLW', logo: '🌍', hq: 'JFK' },
-      { name: 'Pacific Air', iata: 'PA', icao: 'PAC', logo: '🌊', hq: 'LAX' },
-      { name: 'Euro Express', iata: 'EE', icao: 'EUX', logo: '🇪🇺', hq: 'CDG' },
-      { name: 'Asian Airlines', iata: 'AA', icao: 'ASN', logo: '🐉', hq: 'HKG' },
-      { name: 'Atlantic Connect', iata: 'AC', icao: 'ATL', logo: '⚓', hq: 'BOS' },
-      { name: 'Desert Wings', iata: 'DW', icao: 'DSW', logo: '🏜️', hq: 'DXB' },
-      { name: 'Nordic Air', iata: 'NA', icao: 'NOR', logo: '❄️', hq: 'CPH' },
-      { name: 'Southern Cross', iata: 'SC', icao: 'STH', logo: '✨', hq: 'SYD' },
-    ];
-
-    return airlines.map((airline, index) => {
-      const baseValue = index === 0 ? gameState.cash : Math.random() * 500000000 + 100000000;
-      const previousRank = index + (Math.floor(Math.random() * 5) - 2);
-      
-      return {
-        rank: index + 1,
-        previousRank: Math.max(1, Math.min(10, previousRank)),
-        airlineName: airline.name,
-        iataCode: airline.iata,
-        icaoCode: airline.icao,
-        logo: airline.logo,
-        hq: airline.hq,
-        value: sortBy === 'networth' ? baseValue : Math.random() * 1000000 + 100000,
-        fleet: index === 0 ? (gameState.fleet?.length || 0) : Math.floor(Math.random() * 50) + 5,
-        routes: index === 0 ? (gameState.routes?.length || 0) : Math.floor(Math.random() * 100) + 10,
-        passengers: Math.floor(Math.random() * 10000000) + 500000,
-        reputation: index === 0 ? gameState.reputation : Math.floor(Math.random() * 40) + 60,
-        allianceName: Math.random() > 0.5 ? ['SkyTeam', 'Star Alliance', 'OneWorld'][Math.floor(Math.random() * 3)] : undefined,
-      };
-    }).sort((a, b) => b.value - a.value).map((entry, index) => ({
-      ...entry,
-      rank: index + 1,
-    }));
+  const getTrendIcon = (entry: LeaderboardEntry) => {
+    if (entry.trend === 'up') return <span className="text-emerald-400 text-xs flex items-center gap-0.5"><ChevronUp className="w-3 h-3" />+{entry.trendDelta}</span>;
+    if (entry.trend === 'down') return <span className="text-red-400 text-xs flex items-center gap-0.5"><ChevronDown className="w-3 h-3" />{entry.trendDelta}</span>;
+    return <span className="text-gray-500 text-xs">—</span>;
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
-
-  const formatNumber = (num: number) => {
-    return new Intl.NumberFormat('en-US').format(num);
-  };
-
-  const getRankIcon = (rank: number) => {
-    switch (rank) {
-      case 1:
-        return <Crown className="w-6 h-6 text-yellow-400" />;
-      case 2:
-        return <Medal className="w-6 h-6 text-gray-400" />;
-      case 3:
-        return <Award className="w-6 h-6 text-amber-600" />;
-      default:
-        return <span className="text-xl font-bold text-gray-500">#{rank}</span>;
+  const getValue = (entry: LeaderboardEntry) => {
+    switch (category) {
+      case 'netWorth': return entry.netWorth;
+      case 'revenue': return entry.monthlyRevenue;
+      case 'fleetSize': return entry.fleetSize;
+      case 'routes': return entry.totalRoutes;
+      case 'passengers': return entry.totalPassengers;
+      case 'reputation': return entry.reputation;
     }
   };
 
-  const getRankChange = (current: number, previous: number) => {
-    if (current < previous) {
-      return (
-        <div className="flex items-center gap-1 text-green-500">
-          <ArrowUp className="w-4 h-4" />
-          <span className="text-xs font-medium">{previous - current}</span>
-        </div>
-      );
-    } else if (current > previous) {
-      return (
-        <div className="flex items-center gap-1 text-red-500">
-          <ArrowDown className="w-4 h-4" />
-          <span className="text-xs font-medium">{current - previous}</span>
-        </div>
-      );
-    } else {
-      return (
-        <div className="flex items-center gap-1 text-gray-500">
-          <Minus className="w-4 h-4" />
-        </div>
-      );
-    }
-  };
-
-  const getRowStyle = (entry: LeaderboardEntry) => {
-    const isCurrentAirline = entry.airlineName === gameState.airline.name;
-    
-    if (entry.rank === 1) {
-      return 'bg-gradient-to-r from-yellow-500/10 to-transparent border-l-4 border-yellow-500';
-    } else if (entry.rank === 2) {
-      return 'bg-gradient-to-r from-gray-400/10 to-transparent border-l-4 border-gray-400';
-    } else if (entry.rank === 3) {
-      return 'bg-gradient-to-r from-amber-600/10 to-transparent border-l-4 border-amber-600';
-    } else if (isCurrentAirline) {
-      return 'bg-gradient-to-r from-cyan-500/10 to-transparent border-l-4 border-cyan-500';
-    }
-    return 'border-l-4 border-transparent';
-  };
-
-  const getLogoGradient = (rank: number) => {
-    switch (rank) {
-      case 1:
-        return 'bg-gradient-to-br from-yellow-400 to-yellow-600';
-      case 2:
-        return 'bg-gradient-to-br from-gray-300 to-gray-500';
-      case 3:
-        return 'bg-gradient-to-br from-amber-500 to-amber-700';
-      default:
-        return 'bg-gradient-to-br from-blue-500 to-cyan-600';
-    }
-  };
-
-  const leaderboardData = {
-    networth: generateMockLeaderboard('networth'),
-    revenue: generateMockLeaderboard('revenue'),
-    fleet: generateMockLeaderboard('fleet'),
-    reputation: generateMockLeaderboard('reputation'),
-  };
-
-  const renderLeaderboardTable = (data: LeaderboardEntry[], valueKey: 'value' | 'fleet' | 'reputation') => {
-    return (
-      <div className="space-y-2">
-        {data.map((entry, index) => {
-          const isCurrentAirline = entry.airlineName === gameState.airline.name;
-          
-          return (
-            <motion.div
-              key={entry.airlineName}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.05 }}
-            >
-              <Card className={`${getRowStyle(entry)} hover:bg-white/5 transition-all group`}>
-                <CardContent className="p-4">
-                  <div className="flex items-center justify-between">
-                    {/* Rank & Change */}
-                    <div className="flex items-center gap-4 min-w-[100px]">
-                      <div className="flex items-center justify-center w-12">
-                        {getRankIcon(entry.rank)}
-                      </div>
-                      {getRankChange(entry.rank, entry.previousRank)}
-                    </div>
-
-                    {/* Airline Info */}
-                    <div className="flex items-center gap-4 flex-1">
-                      <div className={`w-12 h-12 ${getLogoGradient(entry.rank)} rounded-lg flex items-center justify-center overflow-hidden text-2xl shadow-lg`}>
-                        {entry.logo?.startsWith('data:') ? (
-                          <img src={entry.logo} alt={entry.airlineName} className="w-full h-full object-cover" />
-                        ) : (
-                          <span>{entry.logo}</span>
-                        )}
-                      </div>
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className={`font-bold ${isCurrentAirline ? 'text-cyan-400' : 'text-white'}`}>
-                            {entry.airlineName}
-                          </span>
-                          {isCurrentAirline && (
-                            <Badge variant="outline" className="bg-cyan-500/20 text-cyan-400 border-cyan-500">
-                              You
-                            </Badge>
-                          )}
-                          {entry.allianceName && (
-                            <Badge variant="outline" className="text-xs">
-                              {entry.allianceName}
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="text-xs text-gray-400 flex items-center gap-2">
-                          <span>{entry.iataCode} / {entry.icaoCode}</span>
-                          <span>•</span>
-                          <span>HQ: {entry.hq}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Stats */}
-                    <div className="flex items-center gap-8 min-w-[400px]">
-                      <div className="text-right">
-                        <div className="text-xs text-gray-400">Value</div>
-                        <div className="font-bold text-green-500">
-                          {valueKey === 'value' ? formatCurrency(entry.value) : formatNumber(entry[valueKey])}
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-xs text-gray-400">Fleet</div>
-                        <div className="font-medium text-gray-300">{entry.fleet}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-xs text-gray-400">Routes</div>
-                        <div className="font-medium text-gray-300">{entry.routes}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-xs text-gray-400">Reputation</div>
-                        <div className="font-medium text-yellow-500">{entry.reputation}%</div>
-                      </div>
-                    </div>
-
-                    {/* Report Button (not for own airline) */}
-                    {!isCurrentAirline && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleReportPlayer(entry.airlineName, entry.icaoCode)}
-                        className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-red-400 hover:bg-red-500/10"
-                        title="Report player"
-                      >
-                        <Flag className="w-4 h-4" />
-                      </Button>
-                    )}
-
-                    {/* Profile Button (not for own airline) */}
-                    {!isCurrentAirline && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleViewProfile(entry)}
-                        className="opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-blue-400 hover:bg-blue-500/10"
-                        title="View profile"
-                      >
-                        <Plane className="w-4 h-4" />
-                      </Button>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          );
-        })}
-      </div>
-    );
-  };
-
-  const currentAirlineRank = leaderboardData.networth.find(
-    entry => entry.airlineName === gameState.airline.name
-  )?.rank || 0;
+  // Stats summary
+  const totalAirlines = sortedData.length;
+  const totalServersShown = new Set(sortedData.map((d) => d.serverId)).size;
+  const topValueFormatted = sortedData.length > 0 ? catConfig.format(getValue(sortedData[0])) : '—';
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-yellow-400 via-yellow-500 to-amber-600 bg-clip-text text-transparent flex items-center gap-3">
-          <Trophy className="w-10 h-10 text-yellow-500" />
-          Leaderboard
-        </h1>
-        <p className="text-gray-400">
-          Global rankings of airlines across all servers
-        </p>
+    <div className="min-h-screen bg-[#0a0d14] text-white">
+      {/* Top navigation bar */}
+      <nav className="sticky top-0 z-50 bg-[#0a0d14]/90 backdrop-blur-xl border-b border-[#1a1f2e]/60">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button onClick={() => navigate('/landing')} className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors">
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden sm:inline text-sm">Back</span>
+            </button>
+            <div className="w-px h-5 bg-[#1a1f2e]" />
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 bg-gradient-to-br from-yellow-500 to-amber-600 rounded-lg flex items-center justify-center">
+                <Trophy className="w-4 h-4 text-white" />
+              </div>
+              <div>
+                <h1 className="font-bold text-white text-sm">Global Leaderboard</h1>
+                <p className="text-[10px] text-gray-500">Cross-Server Rankings</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => navigate('/landing')} className="border-[#1e2538] text-gray-400 hover:text-white gap-1.5 hidden sm:flex">
+              <Home className="w-3.5 h-3.5" />
+              Home
+            </Button>
+          </div>
+        </div>
+      </nav>
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Hero header */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="text-center mb-8"
+        >
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-yellow-500/10 border border-yellow-500/20 mb-4">
+            <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
+            <span className="text-xs text-yellow-400">Season 1 • Live Rankings</span>
+          </div>
+          <h1 className="text-4xl font-bold bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-400 bg-clip-text text-transparent mb-2">
+            Global Leaderboard
+          </h1>
+          <p className="text-gray-400 max-w-lg mx-auto">
+            Compare the best airlines across all servers. Rankings update every tick cycle.
+          </p>
+        </motion.div>
+
+        {/* Summary stats */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.1 }}
+          className="grid grid-cols-3 gap-3 mb-6"
+        >
+          {[
+            { label: 'Airlines Ranked', value: totalAirlines, icon: <Plane className="w-4 h-4" />, color: 'cyan' },
+            { label: 'Servers', value: totalServersShown, icon: <Globe className="w-4 h-4" />, color: 'blue' },
+            { label: `Top ${catConfig.label}`, value: topValueFormatted, icon: <Crown className="w-4 h-4" />, color: 'yellow' },
+          ].map((stat) => (
+            <Card key={stat.label} className="bg-[#0f1420] border-[#1a1f2e] p-4">
+              <div className="flex items-center gap-2 mb-1">
+                <span className={`text-${stat.color}-400`}>{stat.icon}</span>
+                <span className="text-xs text-gray-500">{stat.label}</span>
+              </div>
+              <span className="text-xl font-bold text-white">{stat.value}</span>
+            </Card>
+          ))}
+        </motion.div>
+
+        {/* Category selector */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.15 }}
+          className="mb-4"
+        >
+          <div className="flex flex-wrap gap-2">
+            {(Object.entries(categoryConfig) as [RankingCategory, typeof categoryConfig[RankingCategory]][]).map(([key, cfg]) => {
+              const Icon = cfg.icon;
+              const isActive = category === key;
+              return (
+                <button
+                  key={key}
+                  onClick={() => setCategory(key)}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm transition-all ${
+                    isActive
+                      ? `bg-${cfg.color}-500/15 text-${cfg.color}-400 border-${cfg.color}-500/30`
+                      : 'bg-[#0f1420] border-[#1a1f2e] text-gray-500 hover:text-gray-300 hover:border-[#2a2f3e]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {cfg.label}
+                </button>
+              );
+            })}
+          </div>
+        </motion.div>
+
+        {/* Search & Filters */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2 }}
+          className="flex flex-col sm:flex-row gap-3 mb-6"
+        >
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+            <Input
+              placeholder="Search airline, owner, IATA, alliance..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-10 bg-[#0f1420] border-[#1a1f2e] text-white"
+            />
+            {searchQuery && (
+              <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex gap-2">
+            {/* Server filter */}
+            <select
+              value={selectedServer}
+              onChange={(e) => setSelectedServer(e.target.value)}
+              className="bg-[#0f1420] border border-[#1a1f2e] text-gray-300 text-sm rounded-lg px-3 py-2 outline-none focus:border-cyan-500/30 min-w-[160px]"
+            >
+              {servers.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+
+            {/* Sort toggle */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setSortAsc(!sortAsc)}
+              className="border-[#1a1f2e] text-gray-400 hover:text-white gap-1.5 px-3"
+              title={sortAsc ? 'Ascending' : 'Descending'}
+            >
+              <ArrowUpDown className="w-3.5 h-3.5" />
+              {sortAsc ? 'ASC' : 'DESC'}
+            </Button>
+          </div>
+        </motion.div>
+
+        {/* Podium — Top 3 */}
+        {podium.length >= 3 && !searchQuery && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.25 }}
+            className="mb-8"
+          >
+            <div className="grid grid-cols-3 gap-4 items-end">
+              {/* 2nd place */}
+              <PodiumCard entry={podium[1]} catConfig={catConfig} getValue={getValue} getRegionBadge={getRegionBadge} getTrendIcon={getTrendIcon} order={2} />
+              {/* 1st place */}
+              <PodiumCard entry={podium[0]} catConfig={catConfig} getValue={getValue} getRegionBadge={getRegionBadge} getTrendIcon={getTrendIcon} order={1} />
+              {/* 3rd place */}
+              <PodiumCard entry={podium[2]} catConfig={catConfig} getValue={getValue} getRegionBadge={getRegionBadge} getTrendIcon={getTrendIcon} order={3} />
+            </div>
+          </motion.div>
+        )}
+
+        {/* Rankings Table */}
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.3 }}
+        >
+          <Card className="bg-[#0f1420] border-[#1a1f2e] overflow-hidden">
+            {/* Table header */}
+            <div className="grid grid-cols-[60px_1fr_120px_140px_100px_80px] gap-2 px-4 py-3 border-b border-[#1a1f2e] text-xs text-gray-500 uppercase tracking-wider">
+              <span className="text-center">#</span>
+              <span>Airline</span>
+              <span className="text-right">Server</span>
+              <span className="text-right">{catConfig.label}</span>
+              <span className="text-right">Trend</span>
+              <span className="text-center">Info</span>
+            </div>
+
+            {/* Table body */}
+            <div className="divide-y divide-[#1a1f2e]/50">
+              {(searchQuery ? sortedData : rest).map((entry, idx) => {
+                const medal = getRankMedal(entry.rank);
+                const isExpanded = expandedRow === entry.icao + entry.serverId;
+                const val = getValue(entry);
+                return (
+                  <div key={entry.icao + entry.serverId}>
+                    <div
+                      className={`grid grid-cols-[60px_1fr_120px_140px_100px_80px] gap-2 px-4 py-3 items-center transition-colors hover:bg-white/[0.02] ${
+                        entry.rank <= 3 ? `bg-gradient-to-r ${medal.gradient}` : ''
+                      }`}
+                    >
+                      {/* Rank */}
+                      <div className="text-center">
+                        {entry.rank <= 3 ? (
+                          <div className={`inline-flex items-center justify-center w-8 h-8 rounded-full border ${medal.bg}`}>
+                            {entry.rank === 1 ? <Crown className={`w-4 h-4 ${medal.color}`} /> : <span className={`font-bold ${medal.color}`}>{entry.rank}</span>}
+                          </div>
+                        ) : (
+                          <span className="text-gray-500 font-mono">{entry.rank}</span>
+                        )}
+                      </div>
+
+                      {/* Airline */}
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 bg-[#1a1f2e] rounded-xl flex items-center justify-center text-xl flex-shrink-0">
+                          {entry.logo}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-white truncate">{entry.airlineName}</span>
+                            <span className="text-[10px] text-gray-600 font-mono">{entry.iata}</span>
+                            <span className="text-base">{entry.country}</span>
+                          </div>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            <span className="text-xs text-gray-500">by {entry.ownerNickname}</span>
+                            {entry.allianceTag && (
+                              <Badge className="bg-purple-500/10 text-purple-400 border-purple-500/20 border text-[9px] px-1 py-0">
+                                {entry.allianceTag}
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Server */}
+                      <div className="text-right">
+                        <Badge className={`${getRegionBadge(entry.regionColor)} border text-[10px]`}>
+                          {entry.serverRegion}
+                        </Badge>
+                      </div>
+
+                      {/* Value */}
+                      <div className="text-right">
+                        <span className={`font-bold text-${catConfig.color}-400`}>
+                          {catConfig.format(val)}
+                        </span>
+                        {catConfig.suffix && <span className="text-xs text-gray-600">{catConfig.suffix}</span>}
+                      </div>
+
+                      {/* Trend */}
+                      <div className="text-right">
+                        {getTrendIcon(entry)}
+                      </div>
+
+                      {/* Expand */}
+                      <div className="text-center">
+                        <button
+                          onClick={() => setExpandedRow(isExpanded ? null : entry.icao + entry.serverId)}
+                          className={`p-1.5 rounded-lg transition-all ${isExpanded ? 'bg-cyan-500/10 text-cyan-400' : 'text-gray-600 hover:text-gray-300 hover:bg-white/5'}`}
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expanded details */}
+                    <AnimatePresence>
+                      {isExpanded && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="px-4 pb-4 pt-1">
+                            <div className="bg-[#0a0d14] border border-[#1a1f2e] rounded-xl p-4">
+                              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                                {[
+                                  { label: 'Net Worth', value: `$${(entry.netWorth / 1e6).toFixed(1)}M`, color: 'emerald' },
+                                  { label: 'Revenue/mo', value: `$${(entry.monthlyRevenue / 1e6).toFixed(1)}M`, color: 'green' },
+                                  { label: 'Fleet', value: `${entry.fleetSize} aircraft`, color: 'cyan' },
+                                  { label: 'Routes', value: `${entry.totalRoutes}`, color: 'blue' },
+                                  { label: 'Passengers', value: entry.totalPassengers >= 1e6 ? `${(entry.totalPassengers / 1e6).toFixed(1)}M` : `${(entry.totalPassengers / 1e3).toFixed(0)}K`, color: 'purple' },
+                                  { label: 'Reputation', value: `${entry.reputation.toFixed(1)}/100`, color: 'amber' },
+                                ].map((stat) => (
+                                  <div key={stat.label} className="text-center p-2 rounded-lg bg-[#0f1420] border border-[#1a1f2e]">
+                                    <div className="text-[10px] text-gray-500 mb-1">{stat.label}</div>
+                                    <div className={`text-sm font-bold text-${stat.color}-400`}>{stat.value}</div>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#1a1f2e]">
+                                <div className="flex items-center gap-3 text-xs text-gray-500">
+                                  <span>Founded: {entry.founded}</span>
+                                  <span>•</span>
+                                  <span>Server: {entry.serverName}</span>
+                                  {entry.allianceName && (
+                                    <>
+                                      <span>•</span>
+                                      <span>Alliance: {entry.allianceName}</span>
+                                    </>
+                                  )}
+                                </div>
+                                <span className="text-[10px] text-gray-600">{entry.icao} / {entry.iata}</span>
+                              </div>
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+            </div>
+
+            {sortedData.length === 0 && (
+              <div className="flex flex-col items-center justify-center py-16 text-gray-500">
+                <Search className="w-8 h-8 mb-3 text-gray-600" />
+                <p className="font-medium">No airlines found</p>
+                <p className="text-sm mt-1">Try a different search or filter</p>
+              </div>
+            )}
+          </Card>
+        </motion.div>
+
+        {/* Footer note */}
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.4 }}
+          className="mt-6 text-center text-xs text-gray-600"
+        >
+          <p>Rankings refresh every tick cycle • Data across {servers.length - 1} active servers • Season 1</p>
+        </motion.div>
       </div>
 
-      {/* Current Rank Card */}
-      <Card className="bg-gradient-to-br from-cyan-500/10 via-blue-500/10 to-purple-500/10 border-cyan-500/30">
-        <CardHeader>
-          <CardTitle className="text-cyan-400">Your Current Ranking</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-4 gap-6">
-            <div className="text-center">
-              <div className="text-5xl font-bold bg-gradient-to-r from-yellow-400 to-yellow-600 bg-clip-text text-transparent">
-                #{currentAirlineRank}
-              </div>
-              <div className="text-sm text-gray-400 mt-2">Overall Rank</div>
-            </div>
-            <div className="text-center">
-              <div className="text-3xl font-bold text-green-500">{formatCurrency(gameState.cash)}</div>
-              <div className="text-sm text-gray-400 mt-2">Net Worth</div>
-            </div>
-            <div className="text-center">
-              <div className="text-3xl font-bold text-blue-400">{gameState.fleet?.length || 0}</div>
-              <div className="text-sm text-gray-400 mt-2">Fleet Size</div>
-            </div>
-            <div className="text-center">
-              <div className="text-3xl font-bold text-purple-400">{gameState.routes?.length || 0}</div>
-              <div className="text-sm text-gray-400 mt-2">Routes</div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Leaderboard Tabs */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Global Rankings</CardTitle>
-          <CardDescription>Top 10 airlines ranked by different metrics</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Tabs defaultValue="networth" value={selectedTab} onValueChange={setSelectedTab}>
-            <TabsList className="grid w-full grid-cols-4">
-              <TabsTrigger value="networth" className="gap-2">
-                <DollarSign className="w-4 h-4" />
-                Net Worth
-              </TabsTrigger>
-              <TabsTrigger value="revenue" className="gap-2">
-                <TrendingUp className="w-4 h-4" />
-                Revenue
-              </TabsTrigger>
-              <TabsTrigger value="fleet" className="gap-2">
-                <Plane className="w-4 h-4" />
-                Fleet Size
-              </TabsTrigger>
-              <TabsTrigger value="reputation" className="gap-2">
-                <Star className="w-4 h-4" />
-                Reputation
-              </TabsTrigger>
-            </TabsList>
-
-            <TabsContent value="networth" className="mt-6">
-              {renderLeaderboardTable(leaderboardData.networth, 'value')}
-            </TabsContent>
-
-            <TabsContent value="revenue" className="mt-6">
-              {renderLeaderboardTable(leaderboardData.revenue, 'value')}
-            </TabsContent>
-
-            <TabsContent value="fleet" className="mt-6">
-              {renderLeaderboardTable(leaderboardData.fleet, 'fleet')}
-            </TabsContent>
-
-            <TabsContent value="reputation" className="mt-6">
-              {renderLeaderboardTable(leaderboardData.reputation, 'reputation')}
-            </TabsContent>
-          </Tabs>
-        </CardContent>
-      </Card>
-
-      {/* Achievement Badges (Optional) */}
-      <Card className="bg-gradient-to-br from-purple-500/10 to-pink-500/10 border-purple-500/30">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Award className="w-5 h-5 text-purple-400" />
-            Top Achievements This Month
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-3 gap-4">
-            <div className="text-center p-4 bg-white/5 rounded-lg">
-              <Crown className="w-8 h-8 text-yellow-400 mx-auto mb-2" />
-              <div className="font-bold text-yellow-400">Market Leader</div>
-              <div className="text-xs text-gray-400 mt-1">Most Revenue</div>
-            </div>
-            <div className="text-center p-4 bg-white/5 rounded-lg">
-              <Plane className="w-8 h-8 text-blue-400 mx-auto mb-2" />
-              <div className="font-bold text-blue-400">Fleet Commander</div>
-              <div className="text-xs text-gray-400 mt-1">Largest Fleet</div>
-            </div>
-            <div className="text-center p-4 bg-white/5 rounded-lg">
-              <Star className="w-8 h-8 text-purple-400 mx-auto mb-2" />
-              <div className="font-bold text-purple-400">Customer Favorite</div>
-              <div className="text-xs text-gray-400 mt-1">Highest Reputation</div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Report Player Modal */}
-      <ReportPlayerModal
-        isOpen={reportModalOpen}
-        onClose={() => setReportModalOpen(false)}
-        playerName={reportPlayerData.name}
-        playerId={reportPlayerData.id}
-      />
-
-      {/* Player Profile Modal */}
-      <PlayerProfileModal
-        isOpen={profileModalOpen}
-        onClose={() => setProfileModalOpen(false)}
-        playerData={profilePlayerData}
-        onReport={() => {
-          if (profilePlayerData) {
-            handleReportPlayer(profilePlayerData.airlineName, profilePlayerData.icaoCode);
-            setProfileModalOpen(false);
-          }
-        }}
-      />
+      <Footer />
     </div>
+  );
+}
+
+// Podium Card component for top 3
+function PodiumCard({
+  entry,
+  catConfig,
+  getValue,
+  getRegionBadge,
+  getTrendIcon,
+  order,
+}: {
+  entry: LeaderboardEntry;
+  catConfig: typeof categoryConfig[RankingCategory];
+  getValue: (e: LeaderboardEntry) => number;
+  getRegionBadge: (color: string) => string;
+  getTrendIcon: (e: LeaderboardEntry) => JSX.Element;
+  order: 1 | 2 | 3;
+}) {
+  const isFirst = order === 1;
+  const medalColors = {
+    1: { ring: 'ring-yellow-500/40', bg: 'from-yellow-500/10 to-amber-600/5', icon: 'text-yellow-400', badgeBg: 'bg-yellow-500/15 text-yellow-400 border-yellow-500/25' },
+    2: { ring: 'ring-gray-400/30', bg: 'from-gray-400/10 to-slate-500/5', icon: 'text-gray-300', badgeBg: 'bg-gray-400/15 text-gray-300 border-gray-400/25' },
+    3: { ring: 'ring-amber-700/30', bg: 'from-amber-700/10 to-orange-800/5', icon: 'text-amber-600', badgeBg: 'bg-amber-700/15 text-amber-600 border-amber-700/25' },
+  };
+  const m = medalColors[order];
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.25 + order * 0.05 }}
+    >
+      <Card className={`bg-gradient-to-b ${m.bg} border-[#1a1f2e] p-4 text-center relative overflow-hidden ${isFirst ? 'ring-2 ' + m.ring : ''}`}>
+        {/* Rank badge */}
+        <div className="mb-3">
+          {isFirst ? (
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-yellow-500/20 border-2 border-yellow-500/40 mx-auto">
+              <Crown className="w-6 h-6 text-yellow-400" />
+            </div>
+          ) : (
+            <div className={`inline-flex items-center justify-center w-10 h-10 rounded-full ${m.badgeBg} border mx-auto`}>
+              <span className={`text-lg font-bold ${m.icon}`}>{order}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Logo */}
+        <div className={`w-14 h-14 ${isFirst ? 'w-16 h-16' : ''} bg-[#1a1f2e] rounded-2xl flex items-center justify-center text-3xl mx-auto mb-3`}>
+          {entry.logo}
+        </div>
+
+        {/* Name */}
+        <h3 className={`font-bold text-white ${isFirst ? 'text-lg' : 'text-sm'} truncate`}>{entry.airlineName}</h3>
+        <div className="flex items-center justify-center gap-1 mt-1">
+          <span className="text-base">{entry.country}</span>
+          <span className="text-xs text-gray-500">by {entry.ownerNickname}</span>
+        </div>
+
+        {/* Server */}
+        <div className="mt-2 flex justify-center">
+          <Badge className={`${getRegionBadge(entry.regionColor)} border text-[10px]`}>
+            {entry.serverName}
+          </Badge>
+        </div>
+
+        {/* Value */}
+        <div className={`mt-3 text-xl font-bold text-${catConfig.color}-400`}>
+          {catConfig.format(getValue(entry))}
+        </div>
+
+        {/* Trend */}
+        <div className="mt-1 flex justify-center">
+          {getTrendIcon(entry)}
+        </div>
+
+        {/* Alliance */}
+        {entry.allianceTag && (
+          <div className="mt-2">
+            <Badge className="bg-purple-500/10 text-purple-400 border-purple-500/20 border text-[9px]">
+              {entry.allianceName}
+            </Badge>
+          </div>
+        )}
+      </Card>
+    </motion.div>
   );
 }

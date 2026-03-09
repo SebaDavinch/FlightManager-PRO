@@ -1,10 +1,10 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
-import { GameState, Route, SavedConfiguration, IFSProfile } from '../data/gameData';
+import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { GameState, Route, SavedConfiguration, IFSProfile, DeliveryOrder, DeliveryType, DELIVERY_TIMES, STARTER_BONUS_LIMIT, aircraftDatabase, getFuelDepotCapacity } from '../data/gameData';
 import { servers } from '../data/servers';
 import { processWeatherImpactForTurn, WeatherImpactReport, WeatherNotification } from '../utils/weatherImpactSystem';
 import { processOverdueAircraftForTurn, AircraftLifespanEvent } from '../utils/aircraftLifespanSystem';
 import { WorldNewsItem, createFuelPriceNews } from '../utils/worldNewsSystem';
-import { FuelPriceData, initializeFuelPrice, updateFuelPrice } from '../utils/fuelPriceSystem';
+import { FuelPriceData, initializeFuelPrice, updateFuelPrice, getFuelDepotDiscount } from '../utils/fuelPriceSystem';
 
 // Интерфейс для маршрута игрока
 export interface PlayerRoute extends Route {
@@ -20,9 +20,9 @@ interface GameContextType {
   advanceDay: () => void;
   isLoggedIn: boolean;
   isAuthenticated: boolean;
-  currentUser: { id?: string; email?: string; nickname?: string; registeredDate: string; role?: 'user' | 'admin'; isAdmin?: boolean } | null;
+  currentUser: { email: string; nickname?: string; registeredDate: string; role?: 'user' | 'admin'; isAdmin?: boolean } | null;
   login: (serverId: string, airlineData?: { name: string; iata: string; icao: string; logo?: string; hubAirport?: string }) => void;
-  authenticate: (nickname: string, password: string) => Promise<boolean>;
+  authenticate: (email: string, password: string) => boolean;
   logout: () => void;
   logoutAccount: () => void;
   playerRoutes: PlayerRoute[];
@@ -39,6 +39,8 @@ interface GameContextType {
   worldNews: WorldNewsItem[];
   fuelPriceData: FuelPriceData;
   updateFuelPrice: () => void;
+  buyFuel: (gallons: number) => { success: boolean; totalCost: number; discountPercent: number; message: string };
+  consumeFuel: (gallons: number) => void;
 }
 
 const GameContext = createContext<GameContextType | undefined>(undefined);
@@ -280,11 +282,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
         
         return {
           server: data.serverId,
-          cash: 10000000,
+          cash: 10000000, // Starting balance: $10M
           date: {
             day: 1,
             month: 1,
-            year: startYear,
+            year: 2020,
           },
           airline: {
             name: data.airline.name,
@@ -297,9 +299,6 @@ export function GameProvider({ children }: { children: ReactNode }) {
           totalPassengers: 0,
           dailyProfit: 0,
           dailyExpenses: 0,
-          rank: 42, // Mock rank
-          totalPlayers: server?.maxPlayers || 256,
-          timeRemaining: `${yearsRemaining}y ${monthsRemaining}m`,
           savedSeatConfigurations: [],
           fleet: data.fleet || [],
           routes: data.routes || [],
@@ -314,7 +313,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     const initialFuelPrice = initializeFuelPrice();
     return {
       server: '',
-      cash: 10000000,
+      cash: 10000000, // Starting balance: $10M
       date: {
         day: 1,
         month: 1,
@@ -331,9 +330,6 @@ export function GameProvider({ children }: { children: ReactNode }) {
       totalPassengers: 0,
       dailyProfit: 0,
       dailyExpenses: 0,
-      rank: 1,
-      totalPlayers: 256,
-      timeRemaining: '10y 0m',
       savedSeatConfigurations: [],
       fleet: [],
       routes: [],
@@ -348,37 +344,40 @@ export function GameProvider({ children }: { children: ReactNode }) {
     };
   });
 
-  const authenticate = async (nickname: string, password: string): Promise<boolean> => {
-    // Try backend authentication first
-    try {
-      const resp = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ nickname, password })
-      });
+  const authenticate = (email: string, password: string): boolean => {
+    // Ensure default admin account exists
+    const ensureDefaults = () => {
+      const raw = localStorage.getItem('accounts');
+      const accs = raw ? JSON.parse(raw) : [];
+      if (!accs.find((a: any) => a.email === 'admin@fmpro.dev')) {
+        accs.push({ email: 'admin@fmpro.dev', nickname: 'Admin', password: 'admin', registeredDate: '2025-01-01T00:00:00Z', role: 'admin' });
+        localStorage.setItem('accounts', JSON.stringify(accs));
+      }
+    };
+    ensureDefaults();
 
-      if (resp.ok) {
-        const data = await resp.json();
-        const user = data.user || data;
-        if (user && (user.username || user.nickname || user.email)) {
+    // Mock authentication - check against saved accounts
+    const savedAccounts = localStorage.getItem('accounts');
+    if (savedAccounts) {
+      try {
+        const accounts = JSON.parse(savedAccounts);
+        const account = accounts.find((acc: any) => acc.email === email && acc.password === password);
+        if (account) {
           setIsAuthenticated(true);
-          const u = {
-            id: user.id,
-            email: user.email,
-            nickname: user.nickname || user.username || nickname,
-            registeredDate: user.registeredDate || new Date().toISOString(),
-            role: user.role || 'user',
-            isAdmin: user.isAdmin || user.role === 'admin'
+          const user = {
+            email: account.email,
+            nickname: account.nickname,
+            registeredDate: account.registeredDate || new Date().toISOString(),
+            role: account.role || 'user',
+            isAdmin: account.role === 'admin'
           };
-          setCurrentUser(u);
-          localStorage.setItem('currentUser', JSON.stringify(u));
+          setCurrentUser(user);
+          localStorage.setItem('currentUser', JSON.stringify(user));
           return true;
         }
+      } catch (err) {
+        console.error('Authentication error:', err);
       }
-    } catch (err) {
-      console.warn('Backend auth failed:', err);
     }
     return false;
   };
@@ -404,7 +403,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
         month: 1,
         year: startYear,
       },
-      cash: 10000000, // Start with 10 million
+      cash: 10000000, // Starting balance: $10M
       reputation: 50,
       totalPassengers: 0,
       dailyProfit: 0,
@@ -447,6 +446,52 @@ export function GameProvider({ children }: { children: ReactNode }) {
     setGameState(prev => ({ ...prev, ...updates }));
   };
 
+  // Sync auth state from localStorage on storage events (cross-tab) and on mount
+  useEffect(() => {
+    const syncFromStorage = () => {
+      const savedUser = localStorage.getItem('currentUser');
+      const savedLogin = localStorage.getItem('isLoggedIn');
+      const savedData = localStorage.getItem('registrationData');
+
+      if (savedUser) {
+        try {
+          const user = JSON.parse(savedUser);
+          setCurrentUser(prev => {
+            if (!prev || prev.email !== user.email) return user;
+            return prev;
+          });
+          setIsAuthenticated(true);
+        } catch {}
+      } else {
+        setIsAuthenticated(false);
+        setCurrentUser(null);
+      }
+
+      if (savedLogin === 'true' && savedData) {
+        setIsLoggedIn(true);
+      }
+    };
+
+    window.addEventListener('storage', syncFromStorage);
+    return () => window.removeEventListener('storage', syncFromStorage);
+  }, []);
+
+  // Auto-save airline stats to localStorage whenever key game state changes
+  // This allows the Login page to display up-to-date stats on airline cards
+  useEffect(() => {
+    if (isLoggedIn && gameState.airline.icao) {
+      const statsKey = `airlineStats_${gameState.airline.icao}`;
+      localStorage.setItem(statsKey, JSON.stringify({
+        cash: gameState.cash,
+        fleetCount: (gameState.fleet || []).length,
+        routesCount: (gameState.routes || []).length,
+        dailyProfit: gameState.dailyProfit,
+        totalPassengers: gameState.totalPassengers,
+        reputation: gameState.reputation,
+      }));
+    }
+  }, [isLoggedIn, gameState.cash, gameState.fleet, gameState.routes, gameState.totalPassengers, gameState.airline.icao]);
+
   const advanceDay = () => {
     setGameState(prev => {
       const newDate = { ...prev.date };
@@ -462,10 +507,92 @@ export function GameProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      // ========== FUEL CONSUMPTION ==========
+      const LITERS_PER_GALLON = 3.78541;
+      const activeRoutes = (prev.routes || []).filter(r => r.status === 'active');
+      let totalFuelGallons = 0;
+
+      for (const route of activeRoutes) {
+        // Find aircraft fuelConsumption (liters/km) from database
+        const aircraftId = (route as any).aircraftId || route.aircraftModel || '';
+        const aircraft = aircraftDatabase.find(
+          a => a.id === aircraftId || a.model === aircraftId || a.model === route.aircraftModel
+        );
+        const fuelConsumptionLPerKm = aircraft?.fuelConsumption || 5.0; // default 5.0 l/km
+        const frequency = (route as any).frequency || 1;
+        const gallonsPerFlight = (route.distance * fuelConsumptionLPerKm) / LITERS_PER_GALLON;
+        totalFuelGallons += gallonsPerFlight * frequency;
+      }
+
+      totalFuelGallons = Math.round(totalFuelGallons);
+
+      // Split consumption between reserves (pre-paid) and market (new expense)
+      const currentReserves = prev.fuelReserves?.currentGallons || 0;
+      const avgPurchasePrice = prev.fuelReserves?.avgPurchasePrice || 0;
+      const currentMarketPrice = fuelPriceData.currentPrice;
+
+      const gallonsFromReserves = Math.min(totalFuelGallons, currentReserves);
+      const gallonsFromMarket = totalFuelGallons - gallonsFromReserves;
+
+      // Cost from market (actual cash outflow for fuel not covered by reserves)
+      const marketFuelCost = gallonsFromMarket * currentMarketPrice;
+      // Cost from reserves (accounting only — already paid when purchased)
+      const reserveFuelCost = gallonsFromReserves * avgPurchasePrice;
+      // Full market cost if player had no reserves at all
+      const fullMarketCost = totalFuelGallons * currentMarketPrice;
+      // Savings = what player would have paid at market minus what they actually paid
+      const fuelSavings = fullMarketCost - (marketFuelCost + reserveFuelCost);
+
+      // Update reserves after consumption
+      const newReservesGallons = currentReserves - gallonsFromReserves;
+
+      // Updated fuel reserves with daily tracking data
+      const updatedFuelReserves = prev.fuelReserves
+        ? {
+            ...prev.fuelReserves,
+            currentGallons: newReservesGallons,
+            dailyFuelGallons: totalFuelGallons,
+            dailyFuelCostMarket: marketFuelCost,
+            dailyFuelCostReserves: reserveFuelCost,
+            dailyFuelSavings: Math.max(0, fuelSavings),
+          }
+        : totalFuelGallons > 0
+          ? {
+              currentGallons: 0,
+              totalCapacity: 0,
+              avgPurchasePrice: 0,
+              dailyFuelGallons: totalFuelGallons,
+              dailyFuelCostMarket: marketFuelCost,
+              dailyFuelCostReserves: 0,
+              dailyFuelSavings: 0,
+            }
+          : prev.fuelReserves;
+
+      // Cash: profit - base expenses - market fuel cost (reserves are pre-paid)
+      const newCash = prev.cash + prev.dailyProfit - prev.dailyExpenses - marketFuelCost;
+
+      // ========== FUEL CONSUMPTION HISTORY ==========
+      const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      const dayLabel = `${monthNames[newDate.month - 1]} ${newDate.day}`;
+      const historyEntry = {
+        day: dayLabel,
+        gallons: totalFuelGallons,
+        costMarket: marketFuelCost,
+        costReserves: reserveFuelCost,
+        savings: Math.max(0, fuelSavings),
+        reserveLevel: newReservesGallons,
+        marketPrice: currentMarketPrice,
+      };
+      const prevHistory = prev.fuelConsumptionHistory || [];
+      // Keep last 60 entries
+      const newHistory = [...prevHistory, historyEntry].slice(-60);
+
       return {
         ...prev,
         date: newDate,
-        cash: prev.cash + prev.dailyProfit - prev.dailyExpenses,
+        cash: newCash,
+        fuelReserves: updatedFuelReserves,
+        fuelConsumptionHistory: newHistory,
       };
     });
   };
@@ -596,6 +723,66 @@ export function GameProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const buyFuel = (gallons: number) => {
+    const hubs = gameState.hubs || [];
+    const depotCapacity = getFuelDepotCapacity(hubs);
+    const currentReserves = gameState.fuelReserves?.currentGallons || 0;
+    const availableCapacity = depotCapacity - currentReserves;
+    
+    if (depotCapacity <= 0) {
+      return { success: false, totalCost: 0, discountPercent: 0, message: 'No fuel depot built. Build a Fuel Depot in your hub first.' };
+    }
+    if (gallons <= 0) {
+      return { success: false, totalCost: 0, discountPercent: 0, message: 'Invalid amount of fuel' };
+    }
+    if (gallons > availableCapacity) {
+      return { success: false, totalCost: 0, discountPercent: 0, message: `Exceeds depot capacity. Available space: ${availableCapacity.toLocaleString()} gal` };
+    }
+
+    const { discountPercent, discountedPrice } = getFuelDepotDiscount(gallons, depotCapacity);
+    const pricePerGallon = discountedPrice(fuelPriceData.currentPrice);
+    const totalCost = gallons * pricePerGallon;
+
+    if (totalCost > gameState.cash) {
+      return { success: false, totalCost: 0, discountPercent: 0, message: 'Insufficient funds' };
+    }
+
+    // Calculate new weighted average purchase price
+    const oldGallons = currentReserves;
+    const oldAvgPrice = gameState.fuelReserves?.avgPurchasePrice || 0;
+    const newTotalGallons = oldGallons + gallons;
+    const newAvgPrice = newTotalGallons > 0
+      ? (oldGallons * oldAvgPrice + gallons * pricePerGallon) / newTotalGallons
+      : pricePerGallon;
+
+    setGameState(prev => ({
+      ...prev,
+      cash: prev.cash - totalCost,
+      fuelReserves: {
+        currentGallons: newTotalGallons,
+        totalCapacity: depotCapacity,
+        avgPurchasePrice: newAvgPrice,
+      },
+    }));
+
+    return { success: true, totalCost, discountPercent, message: `Purchased ${gallons.toLocaleString()} gallons at $${pricePerGallon.toFixed(2)}/gal` };
+  };
+
+  const consumeFuel = (gallons: number) => {
+    setGameState(prev => {
+      const currentReserves = prev.fuelReserves?.currentGallons || 0;
+      if (currentReserves <= 0) return prev; // No own fuel to consume
+      const consumed = Math.min(gallons, currentReserves);
+      return {
+        ...prev,
+        fuelReserves: {
+          ...prev.fuelReserves!,
+          currentGallons: currentReserves - consumed,
+        },
+      };
+    });
+  };
+
   return (
     <GameContext.Provider value={{ 
       gameState, 
@@ -621,7 +808,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
       aircraftLifespanEvents,
       worldNews,
       fuelPriceData,
-      updateFuelPrice: handleFuelPriceUpdate
+      updateFuelPrice: handleFuelPriceUpdate,
+      buyFuel,
+      consumeFuel
     }}>
       {children}
     </GameContext.Provider>
@@ -678,7 +867,9 @@ export function useGame() {
       aircraftLifespanEvents: [],
       worldNews: [],
       fuelPriceData: initializeFuelPrice(),
-      updateFuelPrice: () => {}
+      updateFuelPrice: () => {},
+      buyFuel: () => ({ success: false, totalCost: 0, discountPercent: 0, message: 'Error' }),
+      consumeFuel: () => {}
     } as GameContextType;
   }
   return context;

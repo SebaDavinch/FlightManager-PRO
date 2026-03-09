@@ -16,6 +16,17 @@ import { useGame } from '../contexts/GameContext';
 import { InFlightServiceModal } from './InFlightServiceModal';
 import { FlightStatisticsModal } from './FlightStatisticsModal';
 
+// Fleet aircraft for assignment
+interface FleetAircraftInfo {
+  id: string;
+  manufacturer: string;
+  model: string;
+  seats: number;
+  range: number;
+  status: 'available' | 'in-flight' | 'maintenance';
+  assignedRoutes: string[]; // Route IDs this aircraft is assigned to
+}
+
 interface EditRouteDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -25,6 +36,7 @@ interface EditRouteDialogProps {
     to: string;
     distance: number;
     aircraftModel: string;
+    assignedAircraftIds?: string[]; // Multiple aircraft can be assigned
     pricing: {
       economy: number;
       premiumEconomy: number;
@@ -55,6 +67,7 @@ interface EditRouteDialogProps {
     city: string;
     country: string;
   };
+  fleetAircraft?: FleetAircraftInfo[]; // Pass fleet data for assignment
   onSave: (updatedRoute: any) => void;
 }
 
@@ -107,10 +120,23 @@ const availableAircraft = [
   { model: 'Airbus A380-800', seats: 544, range: 14800 },
 ];
 
-export function EditRouteDialog({ open, onOpenChange, route, fromAirport, toAirport, onSave }: EditRouteDialogProps) {
+// Mock fleet data if not provided
+const DEFAULT_FLEET: FleetAircraftInfo[] = [
+  { id: 'f1', manufacturer: 'Boeing', model: '737-800', seats: 189, range: 5436, status: 'available', assignedRoutes: [] },
+  { id: 'f2', manufacturer: 'Boeing', model: '737-800', seats: 189, range: 5436, status: 'in-flight', assignedRoutes: ['r1', 'r2'] },
+  { id: 'f3', manufacturer: 'Boeing', model: '777-300ER', seats: 396, range: 13649, status: 'available', assignedRoutes: ['r3'] },
+  { id: 'f4', manufacturer: 'Boeing', model: '787-9', seats: 290, range: 14140, status: 'available', assignedRoutes: [] },
+  { id: 'f5', manufacturer: 'Airbus', model: 'A320neo', seats: 194, range: 6300, status: 'in-flight', assignedRoutes: ['r1'] },
+  { id: 'f6', manufacturer: 'Airbus', model: 'A350-900', seats: 325, range: 15000, status: 'available', assignedRoutes: ['r4', 'r5', 'r6'] },
+  { id: 'f7', manufacturer: 'Airbus', model: 'A380-800', seats: 544, range: 14800, status: 'maintenance', assignedRoutes: [] },
+];
+
+export function EditRouteDialog({ open, onOpenChange, route, fromAirport, toAirport, fleetAircraft, onSave }: EditRouteDialogProps) {
   const navigate = useNavigate();
   const { ifsProfiles, saveIFSProfile } = useGame();
+  const fleet = fleetAircraft || DEFAULT_FLEET;
   const [aircraftModel, setAircraftModel] = useState(route.aircraftModel);
+  const [assignedAircraftIds, setAssignedAircraftIds] = useState<string[]>(route.assignedAircraftIds || []);
   const [isActive, setIsActive] = useState(route.status === 'active');
   const [isIFSModalOpen, setIsIFSModalOpen] = useState(false);
   const [isFlightStatsModalOpen, setIsFlightStatsModalOpen] = useState(false);
@@ -276,7 +302,13 @@ export function EditRouteDialog({ open, onOpenChange, route, fromAirport, toAirp
   };
 
   const selectedAircraft = availableAircraft.find(a => a.model === aircraftModel);
-  const canFlyRoute = selectedAircraft ? selectedAircraft.range >= route.distance : false;
+  // Route can fly if at least one assigned aircraft can reach, or if model-based fallback works
+  const canFlyRoute = assignedAircraftIds.length > 0
+    ? assignedAircraftIds.some(id => {
+        const ac = fleet.find(f => f.id === id);
+        return ac ? ac.range >= route.distance : false;
+      })
+    : selectedAircraft ? selectedAircraft.range >= route.distance : false;
 
   // Calculate IFS costs per passenger
   const calculateIFSCost = () => {
@@ -332,6 +364,7 @@ export function EditRouteDialog({ open, onOpenChange, route, fromAirport, toAirp
     const updatedRoute = {
       ...route,
       aircraftModel,
+      assignedAircraftIds,
       pricing,
       ifs, // Save IFS configuration
       status: isActive ? 'active' : 'inactive',
@@ -340,6 +373,15 @@ export function EditRouteDialog({ open, onOpenChange, route, fromAirport, toAirp
     onSave(updatedRoute);
     onOpenChange(false);
     toast.success('Route updated successfully!');
+  };
+
+  // Toggle aircraft assignment
+  const toggleAircraftAssignment = (aircraftId: string) => {
+    setAssignedAircraftIds(prev => 
+      prev.includes(aircraftId)
+        ? prev.filter(id => id !== aircraftId)
+        : [...prev, aircraftId]
+    );
   };
 
   const calculateProfit = () => {
@@ -439,50 +481,120 @@ export function EditRouteDialog({ open, onOpenChange, route, fromAirport, toAirp
               </div>
             </div>
 
-            {/* Aircraft Selection */}
-            <div className="space-y-2">
-              <Label htmlFor="aircraft" className="text-sm font-medium text-gray-300">
-                Assigned Aircraft
-              </Label>
-              <Select value={aircraftModel} onValueChange={setAircraftModel}>
-                <SelectTrigger className="bg-[#1a1f2e] border-cyan-500/30 text-white">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-[#1a1f2e] border-cyan-500/30">
-                  {availableAircraft.map((aircraft) => {
-                    const canFly = aircraft.range >= route.distance;
+            {/* Aircraft Assignment - Multi-select from fleet */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <Label className="text-sm font-medium text-gray-300">
+                  Assigned Aircraft
+                </Label>
+                <Badge className="bg-cyan-500/20 text-cyan-300 border-cyan-500/40">
+                  {assignedAircraftIds.length} assigned
+                </Badge>
+              </div>
+
+              {/* Assigned Aircraft Summary */}
+              {assignedAircraftIds.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {assignedAircraftIds.map(id => {
+                    const ac = fleet.find(f => f.id === id);
+                    if (!ac) return null;
                     return (
-                      <SelectItem
-                        key={aircraft.model}
-                        value={aircraft.model}
-                        className="text-white hover:bg-cyan-500/20"
-                        disabled={!canFly}
+                      <Badge
+                        key={id}
+                        className="bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 border-cyan-500/40 px-2.5 py-1 cursor-pointer hover:bg-red-500/20 hover:text-red-300 hover:border-red-500/40 transition-colors"
+                        onClick={() => toggleAircraftAssignment(id)}
                       >
-                        <div className="flex items-center justify-between gap-4 w-full">
-                          <span>{aircraft.model}</span>
-                          <div className="flex items-center gap-2 text-xs">
-                            <span className="text-gray-400">{aircraft.seats} seats</span>
-                            <span className="text-gray-400">•</span>
-                            <span className={canFly ? 'text-green-400' : 'text-red-400'}>
-                              {aircraft.range.toLocaleString()} km
-                            </span>
-                          </div>
-                        </div>
-                      </SelectItem>
+                        <Plane className="w-3 h-3 mr-1.5" />
+                        {ac.manufacturer} {ac.model}
+                        <span className="ml-1.5 text-gray-500">#{id.slice(-2)}</span>
+                        <span className="ml-1 text-xs opacity-60">✕</span>
+                      </Badge>
                     );
                   })}
-                </SelectContent>
-              </Select>
-              {!canFlyRoute && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-center gap-2 text-red-400 text-sm bg-red-500/10 p-2 rounded-lg border border-red-500/30"
-                >
-                  <AlertCircle className="w-4 h-4" />
-                  <span>This aircraft cannot fly this route (insufficient range)</span>
-                </motion.div>
+                </div>
               )}
+
+              {/* Fleet Aircraft List */}
+              <div className="bg-[#0a0e1a] rounded-xl border border-[#1a1f2e] max-h-[240px] overflow-y-auto">
+                {fleet.map((ac) => {
+                  const canFly = ac.range >= route.distance;
+                  const isAssigned = assignedAircraftIds.includes(ac.id);
+                  const otherRouteCount = ac.assignedRoutes.filter(r => r !== route.id).length;
+                  
+                  return (
+                    <div
+                      key={ac.id}
+                      onClick={() => {
+                        if (!canFly || ac.status === 'maintenance') return;
+                        toggleAircraftAssignment(ac.id);
+                        // Also update model to the latest assigned
+                        if (!isAssigned) {
+                          setAircraftModel(ac.model);
+                        }
+                      }}
+                      className={`flex items-center gap-3 px-3 py-2.5 border-b border-[#1a1f2e] last:border-b-0 transition-all ${
+                        !canFly || ac.status === 'maintenance'
+                          ? 'opacity-40 cursor-not-allowed'
+                          : isAssigned
+                            ? 'bg-cyan-500/10 cursor-pointer'
+                            : 'hover:bg-[#1a1f2e] cursor-pointer'
+                      }`}
+                    >
+                      {/* Checkbox */}
+                      <div className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
+                        isAssigned
+                          ? 'bg-cyan-500 border-cyan-500'
+                          : 'border-gray-600'
+                      }`}>
+                        {isAssigned && (
+                          <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                          </svg>
+                        )}
+                      </div>
+
+                      {/* Aircraft Info */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm text-white font-medium truncate">
+                            {ac.manufacturer} {ac.model}
+                          </span>
+                          <span className="text-xs text-gray-600">#{ac.id.slice(-2)}</span>
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5">
+                          <span className="text-xs text-gray-500">{ac.seats} seats</span>
+                          <span className="text-xs text-gray-700">•</span>
+                          <span className={`text-xs ${canFly ? 'text-green-500' : 'text-red-400'}`}>
+                            {ac.range.toLocaleString()} km
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Status & Route Count */}
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {otherRouteCount > 0 && (
+                          <Badge className="bg-purple-500/20 text-purple-300 border-purple-500/30 text-xs px-1.5 py-0.5">
+                            {otherRouteCount} route{otherRouteCount > 1 ? 's' : ''}
+                          </Badge>
+                        )}
+                        <Badge className={`text-xs px-1.5 py-0.5 ${
+                          ac.status === 'available'
+                            ? 'bg-green-500/20 text-green-400 border-green-500/30'
+                            : ac.status === 'in-flight'
+                              ? 'bg-blue-500/20 text-blue-400 border-blue-500/30'
+                              : 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                        }`}>
+                          {ac.status === 'in-flight' ? 'Flying' : ac.status === 'maintenance' ? 'MX' : 'Ready'}
+                        </Badge>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <p className="text-xs text-gray-600">
+                Assign multiple aircraft to build a schedule around your fleet. Aircraft flying other routes can still be shared.
+              </p>
             </div>
 
             {/* Flight Schedule */}

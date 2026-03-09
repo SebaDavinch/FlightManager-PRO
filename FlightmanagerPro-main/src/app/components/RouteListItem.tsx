@@ -1,8 +1,16 @@
-import { motion } from 'motion/react';
-import { Plane, DollarSign, Users, TrendingUp } from 'lucide-react';
+import { Plane, DollarSign, Users, TrendingUp, Handshake } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { RouteDisplay } from './RouteDisplay';
+
+interface AllianceBonusInfo {
+  totalBonusPct: number;
+  memberHubCode: string | null;
+  memberHubAirline: string | null;
+  codeshareBonusPct: number;
+  codeshareEnabled: boolean;
+  allianceName: string;
+}
 
 interface RouteListItemProps {
   route: {
@@ -23,12 +31,6 @@ interface RouteListItemProps {
       business: number;
       firstClass: number;
     };
-    assignedAircraft?: Array<{
-      id: string;
-      registration: string;
-      model: string;
-      layoutSummary: string;
-    }>;
     dailyProfit: number;
     status: 'active' | 'inactive';
     isNewRoute?: boolean;
@@ -49,9 +51,10 @@ interface RouteListItemProps {
   };
   onViewDetails: () => void;
   onOptimize: () => void;
+  allianceBonus?: AllianceBonusInfo;
 }
 
-export function RouteListItem({ route, fromAirport, toAirport, onViewDetails, onOptimize }: RouteListItemProps) {
+export function RouteListItem({ route, fromAirport, toAirport, onViewDetails, onOptimize, allianceBonus }: RouteListItemProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
@@ -92,6 +95,13 @@ export function RouteListItem({ route, fromAirport, toAirport, onViewDetails, on
               <div className="text-lg font-bold text-green-500">+${route.dailyProfit.toLocaleString()}</div>
             </div>
 
+            {allianceBonus && allianceBonus.totalBonusPct > 0 && (
+              <Badge className="bg-amber-500/15 text-amber-400 border-amber-500/30 border gap-1 text-[10px] px-2 py-0.5" title={`${allianceBonus.allianceName}: +${allianceBonus.totalBonusPct}% via ${allianceBonus.memberHubAirline} (${allianceBonus.memberHubCode})`}>
+                <Handshake className="w-3 h-3" />
+                +{allianceBonus.totalBonusPct}%
+              </Badge>
+            )}
+
             <Badge 
               className={`${
                 route.status === 'active' 
@@ -107,14 +117,7 @@ export function RouteListItem({ route, fromAirport, toAirport, onViewDetails, on
         <div className="mt-4 pt-4 border-t border-[#1a1f2e] flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm text-gray-400">
             <Plane className="w-4 h-4" />
-            <span>
-              Assigned: <span className="text-white font-medium">{route.aircraftModel}</span>
-              {route.assignedAircraft && route.assignedAircraft.length > 0 && (
-                <span className="block text-xs text-gray-500 mt-0.5">
-                  {route.assignedAircraft[0].registration} • {route.assignedAircraft[0].layoutSummary}
-                </span>
-              )}
-            </span>
+            <span>Assigned: <span className="text-white font-medium">{route.aircraftModel}</span></span>
           </div>
           <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
             <Button

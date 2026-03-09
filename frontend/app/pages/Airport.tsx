@@ -30,7 +30,7 @@ export function Airport() {
   // Фильтр маршрутов для этого аэропорта
   const routesFromAirport = playerRoutes.filter(route => route.from === airport.code);
 
-  // Расчет market share - дол�� рынка по авиакомпаниям
+  // Расчет market share - дол рынка по авиакомпаниям
   const airlineStats = routesFromAirport.reduce((acc, route) => {
     const key = route.airlineIata;
     if (!acc[key]) {
@@ -123,7 +123,7 @@ export function Airport() {
           </div>
 
           {/* Stats */}
-          <div className="grid grid-cols-3 gap-4 mt-8 pt-6 border-t border-[#1a1f2e]">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-8 pt-6 border-t border-[#1a1f2e]">
             <div className="bg-[#0a0e1a] rounded-lg p-4">
               <div className="text-sm text-gray-500 mb-1">Total Routes</div>
               <div className="text-3xl font-bold text-white">{totalRoutes}</div>

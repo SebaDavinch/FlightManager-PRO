@@ -43,7 +43,6 @@ export default function Profile() {
   const [completedSessions, setCompletedSessions] = useState<CompletedSession[]>([]);
   const [achievementsCompleted, setAchievementsCompleted] = useState(3);
   const [totalAchievements, setTotalAchievements] = useState(15);
-  const [backendUser, setBackendUser] = useState<any | null>(null);
 
   if (!gameContext) {
     return (
@@ -106,23 +105,6 @@ export default function Profile() {
       }
     ]);
   }, []);
-
-  useEffect(() => {
-    // Fetch user profile from backend if currentUser exists
-    if (currentUser && currentUser.email) {
-      (async () => {
-        try {
-          const res = await fetch(`/api/users?email=${encodeURIComponent(currentUser.email)}`);
-          if (res.ok) {
-            const json = await res.json();
-            setBackendUser(json);
-          }
-        } catch (err) {
-          console.error('Failed to load backend user', err);
-        }
-      })();
-    }
-  }, [currentUser]);
 
   const getRankBadgeColor = (rank: number) => {
     if (rank === 1) return 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50';

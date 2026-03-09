@@ -12,16 +12,33 @@ const aircraftImages: Record<string, string> = {
   'Boeing 737': 'https://images.unsplash.com/photo-1685873781030-b24e44dc3cda?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Boeing 787': 'https://images.unsplash.com/photo-1717258679609-08aaf5bbe3cd?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Boeing 777': 'https://images.unsplash.com/photo-1767868280592-90e34c041fd6?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
+  'Boeing 747': 'https://images.unsplash.com/photo-1739584171292-3a53d4fe6440?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
+  'Boeing 767': 'https://images.unsplash.com/photo-1601172449745-ec49ac55ae13?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A320': 'https://images.unsplash.com/photo-1724600821056-8088d8140373?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A321': 'https://images.unsplash.com/photo-1698765735124-5306192d6afb?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A330': 'https://images.unsplash.com/photo-1758813071125-d9677b4b5440?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A350': 'https://images.unsplash.com/photo-1756182680486-77d633e3e6a5?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A380': 'https://images.unsplash.com/photo-1542450358-d9a5550f504c?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
+  'Bombardier CRJ': 'https://images.unsplash.com/photo-1767486842699-a72cfc2b4dc5?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
+  'Embraer E195': 'https://images.unsplash.com/photo-1562368352-38198e13b24c?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Default': 'https://images.unsplash.com/photo-1765061042123-b7b42d9f4366?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
 };
 
 // Получить URL изображения самолета
 const getAircraftImage = (manufacturer: string, model: string): string => {
+  // Try exact manufacturer + model family first (e.g. "Boeing 747")
+  const modelFamily = model.split('-')[0].replace(/[^A-Za-z0-9 ]/g, '');
+  const exactKey = `${manufacturer} ${modelFamily}`;
+  if (aircraftImages[exactKey]) return aircraftImages[exactKey];
+  
+  // Try manufacturer prefix (e.g. "Boeing 737" from "737-800BCF")
+  const numericPart = model.match(/\d{3}/)?.[0];
+  if (numericPart) {
+    const numKey = `${manufacturer} ${numericPart}`;
+    if (aircraftImages[numKey]) return aircraftImages[numKey];
+  }
+  
+  // Fallback to generic manufacturer key
   const key = `${manufacturer} ${model.split('-')[0]}`;
   if (aircraftImages[key]) return aircraftImages[key];
   return aircraftImages['Default'];

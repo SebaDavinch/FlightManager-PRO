@@ -1,18 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
-import type React from 'react';
-// We'll fetch airports from backend `/api/airports` and normalize them to this shape
-export interface Airport {
-  id?: string;
-  code: string; // IATA or ICAO
-  name: string;
-  city: string;
-  country: string;
-  lat: number;
-  lng: number;
-  continent?: string;
-}
+import { airports, continents, countries, Airport } from '../data/airports';
 import { Card } from './ui/card';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
@@ -65,64 +54,30 @@ function MapController({ airports }: { airports: Airport[] }) {
 export function AirportMap({ onSelectAirport, selectedAirport }: AirportMapProps) {
   const [selectedContinent, setSelectedContinent] = useState('All Continents');
   const [selectedCountry, setSelectedCountry] = useState('All Countries');
-  const [airportsData, setAirportsData] = useState<Airport[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    let mounted = true;
-    const load = async () => {
-      setLoading(true);
-      try {
-        const r = await fetch('/api/airports');
-        if (!r.ok) throw new Error(`Status ${r.status}`);
-        const data = await r.json();
-        // data expected as array of { id, iata_code, icao_code, name, city, country, lat, lon }
-        const mapped = (Array.isArray(data) ? data : []).map((it: any) => ({
-          id: it.id,
-          code: (it.iata_code || it.icao_code || it.id || '').toUpperCase(),
-          name: it.name || '',
-          city: it.city || '',
-          country: it.country || '',
-          lat: Number(it.lat) || Number(it.latitude) || 0,
-          lng: Number(it.lon) || Number(it.longitude) || 0,
-          continent: it.continent || 'Unknown',
-        }));
-        if (mounted) setAirportsData(mapped);
-      } catch (e) {
-        console.warn('Failed to load airports from backend, falling back to empty', e);
-        if (mounted) setAirportsData([]);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-    load();
-    return () => { mounted = false; };
-  }, []);
   const [searchQuery, setSearchQuery] = useState('');
 
   const filteredAirports = useMemo(() => {
-    return airportsData.filter(airport => {
-      const matchesContinent = selectedContinent === 'All Continents' || (airport.continent || 'Unknown') === selectedContinent;
-      const matchesCountry = selectedCountry === 'All Countries' || (airport.country || '') === selectedCountry;
+    return airports.filter(airport => {
+      const matchesContinent = selectedContinent === 'All Continents' || airport.continent === selectedContinent;
+      const matchesCountry = selectedCountry === 'All Countries' || airport.country === selectedCountry;
       const matchesSearch = searchQuery === '' || 
-        (airport.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (airport.city || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (airport.code || '').toLowerCase().includes(searchQuery.toLowerCase());
+        airport.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        airport.city.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        airport.code.toLowerCase().includes(searchQuery.toLowerCase());
       
       return matchesContinent && matchesCountry && matchesSearch;
     });
-  }, [airportsData, selectedContinent, selectedCountry, searchQuery]);
+  }, [selectedContinent, selectedCountry, searchQuery]);
 
   const availableCountries = useMemo(() => {
-    const allCountries = Array.from(new Set(airportsData.map(a => a.country).filter(Boolean))).sort();
-    return ['All Countries', ...allCountries];
-  }, [airportsData]);
-
-  // Compute available continents from loaded airports to avoid relying on a global `continents` variable
-  const availableContinents = useMemo(() => {
-    const allContinents = Array.from(new Set(airportsData.map(a => (a.continent || 'Unknown')).filter(Boolean))).sort();
-    return ['All Continents', ...allContinents];
-  }, [airportsData]);
+    if (selectedContinent === 'All Continents') {
+      return ['All Countries', ...countries];
+    }
+    const continentCountries = airports
+      .filter(a => a.continent === selectedContinent)
+      .map(a => a.country);
+    return ['All Countries', ...Array.from(new Set(continentCountries)).sort()];
+  }, [selectedContinent]);
 
   return (
     <div className="space-y-4">
@@ -163,7 +118,7 @@ export function AirportMap({ onSelectAirport, selectedAirport }: AirportMapProps
               }}
               className="w-full bg-[#1a1f2e] border border-[#2a2f3e] rounded-lg px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
             >
-              {availableContinents.map(continent => (
+              {continents.map(continent => (
                 <option key={continent} value={continent}>{continent}</option>
               ))}
             </select>
@@ -229,8 +184,8 @@ export function AirportMap({ onSelectAirport, selectedAirport }: AirportMapProps
                     <div className="space-y-2">
                       <div className="flex items-center gap-2">
                         <Badge className="bg-cyan-500/20 text-cyan-400 border-cyan-500/50">
-                              {airport.code}
-                            </Badge>
+                          {airport.code}
+                        </Badge>
                         <span className="text-xs text-gray-400">{airport.country}</span>
                       </div>
                       <div>
@@ -255,7 +210,7 @@ export function AirportMap({ onSelectAirport, selectedAirport }: AirportMapProps
       </Card>
 
       {/* Selected Airport Info */}
-            {selectedAirport && (
+      {selectedAirport && (
         <Card className="bg-gradient-to-br from-green-500/10 to-emerald-500/10 border-green-500/30 p-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -270,7 +225,7 @@ export function AirportMap({ onSelectAirport, selectedAirport }: AirportMapProps
                   </Badge>
                 </div>
                 <div className="text-sm text-gray-400">
-                  {selectedAirport.city}, {selectedAirport.country} • {selectedAirport.continent || 'Unknown'}
+                  {selectedAirport.city}, {selectedAirport.country} • {selectedAirport.continent}
                 </div>
               </div>
             </div>

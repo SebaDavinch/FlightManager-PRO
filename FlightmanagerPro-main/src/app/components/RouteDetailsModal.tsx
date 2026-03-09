@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { motion } from 'motion/react';
 import { 
   X, Plane, MapPin, DollarSign, TrendingUp, Users, Clock, 
-  AlertCircle, Target, Award, Shield, Activity
+  AlertCircle, Target, Award, Shield, Activity, ChevronDown, ChevronUp,
+  UtensilsCrossed, Wifi, ShoppingBag, Luggage, Star, Coffee, Handshake
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
@@ -13,6 +15,8 @@ import { airports, countryFlags } from '../data/gameData';
 import { RouteDisplay } from './RouteDisplay';
 import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
 import { CurvedFlightPath } from './CurvedFlightPath';
+import { getAllianceBonuses } from '../utils/allianceBonuses';
+import { useGame } from '../contexts/GameContext';
 import 'leaflet/dist/leaflet.css';
 
 interface RouteDetailsModalProps {
@@ -66,12 +70,55 @@ export function RouteDetailsModal({
 }: RouteDetailsModalProps) {
   if (!route) return null;
 
+  const [showIfsDetails, setShowIfsDetails] = useState(false);
+  const [showCabinPricing, setShowCabinPricing] = useState(false);
+
   const fromAirport = airports.find(a => a.code === route.from);
   const toAirport = airports.find(a => a.code === route.to);
 
   // Calculate flight time based on distance (average speed ~850 km/h)
   const flightTimeHours = Math.floor(route.distance / 850);
   const flightTimeMinutes = Math.round((route.distance / 850 - flightTimeHours) * 60);
+
+  // IFS mock financials (based on distance & cabin mix)
+  const isLongHaul = route.distance > 4000;
+  const isMediumHaul = route.distance > 1500 && route.distance <= 4000;
+  const econPax = route.demand.economy;
+  const bizPax = route.demand.business;
+  const firstPax = route.demand.firstClass;
+  const pePax = route.demand.premiumEconomy;
+
+  const ifsRevenue = {
+    food:       Math.round(econPax * (isLongHaul ? 28 : isMediumHaul ? 14 : 6)
+                          + pePax * (isLongHaul ? 52 : isMediumHaul ? 28 : 12)
+                          + bizPax * (isLongHaul ? 120 : isMediumHaul ? 65 : 28)
+                          + firstPax * (isLongHaul ? 280 : isMediumHaul ? 140 : 60)),
+    wifi:       Math.round((econPax * 0.35 + pePax * 0.55 + bizPax * 0.8 + firstPax * 0.95) * (isLongHaul ? 22 : isMediumHaul ? 14 : 8)),
+    dutyFree:   Math.round((econPax * 0.08 + pePax * 0.15 + bizPax * 0.28 + firstPax * 0.45) * (isLongHaul ? 85 : isMediumHaul ? 55 : 30)),
+    baggage:    Math.round(econPax * 0.42 * (isLongHaul ? 35 : isMediumHaul ? 28 : 18)),
+    upgrades:   Math.round(econPax * 0.04 * (route.pricing.premiumEconomy - route.pricing.economy) * 0.6),
+  };
+
+  const totalIfsRevenue = Object.values(ifsRevenue).reduce((a, b) => a + b, 0);
+  const totalIfsCost = Math.round(totalIfsRevenue * (isLongHaul ? 0.48 : isMediumHaul ? 0.44 : 0.38));
+  const ifsNetProfit = totalIfsRevenue - totalIfsCost;
+  const ifsMargin = Math.round((ifsNetProfit / totalIfsRevenue) * 100);
+
+  const ifsItems = [
+    { label: 'Food & Beverages', icon: UtensilsCrossed, color: 'text-amber-400', bgColor: 'bg-amber-500/10 border-amber-500/20', value: ifsRevenue.food },
+    { label: 'Wi-Fi & Connectivity', icon: Wifi, color: 'text-blue-400', bgColor: 'bg-blue-500/10 border-blue-500/20', value: ifsRevenue.wifi },
+    { label: 'Duty-Free Sales', icon: ShoppingBag, color: 'text-purple-400', bgColor: 'bg-purple-500/10 border-purple-500/20', value: ifsRevenue.dutyFree },
+    { label: 'Extra Baggage', icon: Luggage, color: 'text-cyan-400', bgColor: 'bg-cyan-500/10 border-cyan-500/20', value: ifsRevenue.baggage },
+    { label: 'Seat Upgrades', icon: Star, color: 'text-emerald-400', bgColor: 'bg-emerald-500/10 border-emerald-500/20', value: ifsRevenue.upgrades },
+  ];
+
+  // Cabin pricing config
+  const cabinClasses = [
+    { key: 'economy',       label: 'Economy',        short: 'Y',  color: 'text-gray-300',   bg: 'bg-gray-500/10 border-gray-500/20',     price: route.pricing.economy,        demand: route.demand.economy },
+    { key: 'premiumEconomy',label: 'Prem. Economy',  short: 'W',  color: 'text-sky-400',    bg: 'bg-sky-500/10 border-sky-500/20',       price: route.pricing.premiumEconomy, demand: route.demand.premiumEconomy },
+    { key: 'business',      label: 'Business',       short: 'C',  color: 'text-violet-400', bg: 'bg-violet-500/10 border-violet-500/20', price: route.pricing.business,       demand: route.demand.business },
+    { key: 'firstClass',    label: 'First Class',    short: 'F',  color: 'text-amber-400',  bg: 'bg-amber-500/10 border-amber-500/20',   price: route.pricing.firstClass,     demand: route.demand.firstClass },
+  ].filter(c => c.price > 0);
 
   // Mock competitors data
   const competitors: Competitor[] = [
@@ -130,6 +177,13 @@ export function RouteDetailsModal({
     return gradients[index];
   };
 
+  // Alliance bonus for this route
+  const { gameState } = useGame();
+  const allianceBonus = getAllianceBonuses(route.from, route.to, gameState.airline.iata);
+  const allianceProfitBonus = allianceBonus.totalBonusPct > 0
+    ? Math.round(route.dailyProfit * allianceBonus.totalBonusPct / 100)
+    : 0;
+
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="max-w-7xl max-h-[90vh] overflow-y-auto bg-[#0a0e1a] border-[#1a1f2e]">
@@ -160,7 +214,7 @@ export function RouteDetailsModal({
                 <p className="text-lg font-bold text-white">{flightTimeHours}h {flightTimeMinutes}m</p>
               </div>
               <div>
-                <p className="text-xs text-gray-400 mb-1">Ticket Price</p>
+                <p className="text-xs text-gray-400 mb-1">Lowest Fare</p>
                 <p className="text-lg font-bold text-green-400">${route.pricing.economy}</p>
               </div>
               <div>
@@ -169,6 +223,56 @@ export function RouteDetailsModal({
                   {route.status}
                 </Badge>
               </div>
+            </div>
+
+            {/* Cabin Pricing Breakdown */}
+            <div className="mt-4">
+              <button
+                onClick={() => setShowCabinPricing(!showCabinPricing)}
+                className="flex items-center gap-2 text-xs text-gray-400 hover:text-white transition-colors group"
+              >
+                <DollarSign className="w-3.5 h-3.5 text-cyan-500" />
+                <span className="font-medium">Cabin Pricing Breakdown</span>
+                {showCabinPricing
+                  ? <ChevronUp className="w-3.5 h-3.5 group-hover:text-cyan-400 transition-colors" />
+                  : <ChevronDown className="w-3.5 h-3.5 group-hover:text-cyan-400 transition-colors" />}
+                <span className="text-gray-600">({cabinClasses.length} class{cabinClasses.length !== 1 ? 'es' : ''})</span>
+              </button>
+
+              {showCabinPricing && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2"
+                >
+                  {cabinClasses.map(cls => (
+                    <div key={cls.key} className={`rounded-xl border p-3 ${cls.bg}`}>
+                      <div className="flex items-center justify-between mb-2">
+                        <span className={`text-[10px] font-bold uppercase tracking-widest ${cls.color}`}>{cls.short}</span>
+                        <span className="text-[10px] text-gray-500">{cls.demand} pax</span>
+                      </div>
+                      <p className="text-xs text-gray-400 mb-0.5">{cls.label}</p>
+                      <p className={`text-lg font-bold ${cls.color}`}>${cls.price.toLocaleString()}</p>
+                      <p className="text-[10px] text-gray-600 mt-1">
+                        ~${(cls.price * cls.demand).toLocaleString()} /flight
+                      </p>
+                    </div>
+                  ))}
+                </motion.div>
+              )}
+
+              {/* Compact pills when collapsed */}
+              {!showCabinPricing && (
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {cabinClasses.map(cls => (
+                    <div key={cls.key} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs ${cls.bg}`}>
+                      <span className={`font-bold ${cls.color}`}>{cls.short}</span>
+                      <span className="text-gray-400">${cls.price.toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -211,6 +315,183 @@ export function RouteDetailsModal({
               </div>
             </Card>
           </div>
+
+          {/* Alliance Bonus Card */}
+          {allianceBonus.inAlliance && allianceBonus.totalBonusPct > 0 && (
+            <Card className="bg-gradient-to-r from-amber-500/[0.06] to-orange-500/[0.04] border-amber-500/20 p-4">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="w-9 h-9 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-center">
+                  <Handshake className="w-4.5 h-4.5 text-amber-400" />
+                </div>
+                <div className="flex-1">
+                  <h3 className="font-bold text-white flex items-center gap-2">
+                    Alliance Bonus
+                    <Badge className="bg-amber-500/15 text-amber-400 border-amber-500/25 border text-[9px] px-1.5 py-0">
+                      {allianceBonus.allianceName}
+                    </Badge>
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Revenue boost from alliance partner network
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs text-gray-500">Bonus / day</p>
+                  <p className="text-lg font-bold text-amber-400">+${allianceProfitBonus.toLocaleString()}</p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {allianceBonus.memberHubBonusPct > 0 && (
+                  <div className="flex items-center justify-between p-2.5 rounded-lg bg-amber-500/[0.06] border border-amber-500/15">
+                    <div className="flex items-center gap-2.5">
+                      <MapPin className="w-3.5 h-3.5 text-amber-400" />
+                      <div>
+                        <span className="text-xs text-white">Member Hub Bonus</span>
+                        <p className="text-[10px] text-gray-500">
+                          Partner hub: <span className="text-amber-400 font-mono">{allianceBonus.memberHubCode}</span> — {allianceBonus.memberHubAirline}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-sm font-bold text-amber-400">+{allianceBonus.memberHubBonusPct}%</span>
+                  </div>
+                )}
+                {allianceBonus.codeshareBonusPct > 0 && (
+                  <div className="flex items-center justify-between p-2.5 rounded-lg bg-amber-500/[0.06] border border-amber-500/15">
+                    <div className="flex items-center gap-2.5">
+                      <Handshake className="w-3.5 h-3.5 text-amber-400" />
+                      <div>
+                        <span className="text-xs text-white">Codeshare Agreement</span>
+                        <p className="text-[10px] text-gray-500">Partner sells tickets on your flight</p>
+                      </div>
+                    </div>
+                    <span className="text-sm font-bold text-amber-400">+{allianceBonus.codeshareBonusPct}%</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-3 pt-3 border-t border-amber-500/15 flex items-center justify-between">
+                <span className="text-xs text-gray-500">Total alliance revenue bonus</span>
+                <span className="text-sm font-bold text-amber-400">+{allianceBonus.totalBonusPct}%</span>
+              </div>
+            </Card>
+          )}
+
+          {/* IFS Financial Block */}
+          <Card className="bg-[#0f1420] border-[#1a1f2e] overflow-hidden">
+            {/* IFS Header */}
+            <div className="p-4 border-b border-[#1a1f2e] bg-gradient-to-r from-amber-500/5 to-orange-500/5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
+                    <Coffee className="w-4.5 h-4.5 text-amber-400" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-white">In-Flight Services (IFS)</h3>
+                    <p className="text-xs text-gray-500 mt-0.5">Ancillary revenue from cabin services</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="text-right">
+                    <p className="text-xs text-gray-500">Net / flight</p>
+                    <p className={`text-lg font-bold ${ifsNetProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {ifsNetProfit >= 0 ? '+' : ''}${ifsNetProfit.toLocaleString()}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setShowIfsDetails(!showIfsDetails)}
+                    className="w-7 h-7 rounded-lg bg-[#1a1f2e] flex items-center justify-center hover:bg-[#2a3040] transition-colors"
+                  >
+                    {showIfsDetails
+                      ? <ChevronUp className="w-3.5 h-3.5 text-gray-400" />
+                      : <ChevronDown className="w-3.5 h-3.5 text-gray-400" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* KPI row */}
+              <div className="grid grid-cols-3 gap-3 mt-4">
+                <div className="bg-[#0a0e1a] border border-[#1a1f2e] rounded-lg p-2.5 text-center">
+                  <p className="text-[10px] text-gray-500 mb-0.5">IFS Revenue</p>
+                  <p className="text-sm font-bold text-white">${totalIfsRevenue.toLocaleString()}</p>
+                </div>
+                <div className="bg-[#0a0e1a] border border-[#1a1f2e] rounded-lg p-2.5 text-center">
+                  <p className="text-[10px] text-gray-500 mb-0.5">IFS Cost</p>
+                  <p className="text-sm font-bold text-red-400">-${totalIfsCost.toLocaleString()}</p>
+                </div>
+                <div className="bg-[#0a0e1a] border border-[#1a1f2e] rounded-lg p-2.5 text-center">
+                  <p className="text-[10px] text-gray-500 mb-0.5">Margin</p>
+                  <p className={`text-sm font-bold ${ifsMargin >= 40 ? 'text-emerald-400' : ifsMargin >= 25 ? 'text-amber-400' : 'text-red-400'}`}>
+                    {ifsMargin}%
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* IFS Details — collapsible */}
+            {showIfsDetails && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="p-4 space-y-2"
+              >
+                <p className="text-xs text-gray-500 mb-3 flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5" />
+                  Revenue breakdown per service category (per flight)
+                </p>
+                {ifsItems.map(item => {
+                  const pct = Math.round((item.value / totalIfsRevenue) * 100);
+                  return (
+                    <div key={item.label} className={`flex items-center gap-3 p-2.5 rounded-lg border ${item.bgColor}`}>
+                      <div className={`w-8 h-8 rounded-lg ${item.bgColor} border flex items-center justify-center flex-shrink-0`}>
+                        <item.icon className={`w-4 h-4 ${item.color}`} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-xs font-medium text-white">{item.label}</span>
+                          <span className={`text-xs font-bold ${item.color}`}>${item.value.toLocaleString()}</span>
+                        </div>
+                        <div className="w-full h-1 bg-[#1a1f2e] rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${item.color.replace('text-', 'bg-')}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                      <span className="text-[10px] text-gray-600 w-7 text-right flex-shrink-0">{pct}%</span>
+                    </div>
+                  );
+                })}
+
+                {/* IFS vs Ticket Revenue comparison */}
+                <div className="mt-3 pt-3 border-t border-[#1a1f2e]">
+                  <p className="text-xs text-gray-500 mb-2">IFS vs Ticket Revenue</p>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-2 bg-[#1a1f2e] rounded-full overflow-hidden flex">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-500 to-blue-500 rounded-l-full"
+                        style={{ width: `${Math.round((route.dailyProfit / (route.dailyProfit + totalIfsRevenue)) * 100)}%` }}
+                      />
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-500 to-orange-500"
+                        style={{ width: `${Math.round((totalIfsRevenue / (route.dailyProfit + totalIfsRevenue)) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-4 mt-2">
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-2.5 h-2.5 rounded-full bg-cyan-500" />
+                      <span className="text-[10px] text-gray-400">Ticket Revenue</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                      <span className="text-[10px] text-gray-400">IFS Revenue ({Math.round((totalIfsRevenue / (route.dailyProfit + totalIfsRevenue)) * 100)}%)</span>
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </Card>
 
           {/* Assigned Aircraft */}
           <Card className="bg-[#0f1420] border-[#1a1f2e] p-4">

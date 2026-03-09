@@ -249,7 +249,7 @@ export function calculateTicketPriceAdjustment(
   const fuelPriceChange = ((currentFuelPrice - baseFuelPrice) / baseFuelPrice) * 100;
   
   // Топливо обычно составляет 25-30% операционных расходов
-  // Изменение цены топлива влияет на билеты примерно в 40% от своей величины
+  // Изменение цены топлива влияе�� на билеты примерно в 40% от своей величины
   const ticketAdjustmentPercent = fuelPriceChange * 0.4;
   
   const adjustment = (currentTicketPrice * ticketAdjustmentPercent) / 100;
@@ -326,4 +326,96 @@ export function formatFuelPrice(price: number, language: 'en' | 'ru' = 'en'): st
   } else {
     return `$${price.toFixed(2)}/галлон`;
   }
+}
+
+/**
+ * Рассчитать скидку на топливо при использовании собственных резервов
+ * Покупка оптом через fuel depot даёт скидку от 5% до 15% в зависимости от объёма
+ */
+export function getFuelDepotDiscount(
+  purchaseGallons: number,
+  depotCapacity: number
+): { discountPercent: number; discountedPrice: (marketPrice: number) => number } {
+  if (depotCapacity <= 0) return { discountPercent: 0, discountedPrice: (p) => p };
+  
+  // Базовая скидка 5% за наличие depot, +1% за каждые 50K capacity (макс 15%)
+  const capacityBonus = Math.floor(depotCapacity / 50000);
+  const discountPercent = Math.min(5 + capacityBonus, 15);
+  
+  return {
+    discountPercent,
+    discountedPrice: (marketPrice: number) => marketPrice * (1 - discountPercent / 100),
+  };
+}
+
+/**
+ * Рассчитать экономию на рейсе при использовании собственного топлива
+ * Если у игрока есть запасы топлива, купленные по более низкой средней цене,
+ * расходы на топливо считаются по средневзвешенной цене покупки вместо рыночной
+ */
+export function calculateFuelSavings(
+  distanceKm: number,
+  aircraftFuelConsumption: number, // Литров на 100 км
+  marketPrice: number,
+  avgPurchasePrice: number,
+  currentReserveGallons: number
+): {
+  gallonsNeeded: number;
+  marketCost: number;
+  ownFuelCost: number;
+  savings: number;
+  savingsPercent: number;
+  useOwnFuel: boolean;
+} {
+  const litersPerGallon = 3.78541;
+  const gallonsNeeded = (distanceKm / 100) * aircraftFuelConsumption / litersPerGallon;
+  const marketCost = gallonsNeeded * marketPrice;
+  
+  if (currentReserveGallons <= 0 || avgPurchasePrice <= 0) {
+    return {
+      gallonsNeeded,
+      marketCost,
+      ownFuelCost: marketCost,
+      savings: 0,
+      savingsPercent: 0,
+      useOwnFuel: false,
+    };
+  }
+  
+  // Если резервов хватает на рейс полностью — считаем по средней цене покупки
+  // Если частично — смешанная цена
+  const ownGallons = Math.min(gallonsNeeded, currentReserveGallons);
+  const marketGallons = gallonsNeeded - ownGallons;
+  
+  const ownFuelCost = ownGallons * avgPurchasePrice + marketGallons * marketPrice;
+  const savings = marketCost - ownFuelCost;
+  const savingsPercent = marketCost > 0 ? (savings / marketCost) * 100 : 0;
+  
+  return {
+    gallonsNeeded,
+    marketCost,
+    ownFuelCost,
+    savings: Math.max(0, savings),
+    savingsPercent: Math.max(0, savingsPercent),
+    useOwnFuel: ownGallons > 0,
+  };
+}
+
+/**
+ * Рассчитать ежедневное потребление топлива флотом
+ */
+export function estimateDailyFuelConsumption(
+  routes: { distance: number; aircraftFuelConsumption?: number; frequency?: number }[]
+): number {
+  const litersPerGallon = 3.78541;
+  let totalGallons = 0;
+  
+  for (const route of routes) {
+    const consumption = route.aircraftFuelConsumption || 3000; // дефолт л/100км
+    const freq = route.frequency || 1;
+    const gallonsPerFlight = (route.distance / 100) * consumption / litersPerGallon;
+    totalGallons += gallonsPerFlight * freq;
+  }
+  
+  return Math.round(totalGallons);
 }

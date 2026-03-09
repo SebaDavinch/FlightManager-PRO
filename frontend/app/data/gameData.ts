@@ -1,86 +1,65 @@
+// ==========================================
+// GAME DATA - Types, Interfaces & Constants
+// ==========================================
+
+// ===== Staff =====
+export type StaffRole = 'pilot' | 'mechanic' | 'ground-staff';
+
+export const SALARY_RANGES: Record<StaffRole, { junior: { min: number; max: number }; standard: { min: number; max: number }; senior: { min: number; max: number }; expert: { min: number; max: number } }> = {
+  'pilot': {
+    junior: { min: 3000, max: 5000 },
+    standard: { min: 5000, max: 8000 },
+    senior: { min: 8000, max: 12000 },
+    expert: { min: 12000, max: 18000 },
+  },
+  'mechanic': {
+    junior: { min: 2000, max: 3500 },
+    standard: { min: 3500, max: 5500 },
+    senior: { min: 5500, max: 8000 },
+    expert: { min: 8000, max: 12000 },
+  },
+  'ground-staff': {
+    junior: { min: 1500, max: 2500 },
+    standard: { min: 2500, max: 4000 },
+    senior: { min: 4000, max: 6000 },
+    expert: { min: 6000, max: 9000 },
+  },
+};
+
+// ===== Aircraft =====
 export interface Aircraft {
   id: string;
   manufacturer: string;
   model: string;
   variant?: string;
   seats: number;
-  range: number; // km
-  fuelConsumption: number; // $/km
+  range: number;
+  fuelConsumption: number;
   purchasePrice: number;
-  leaseCost?: number;
-  leaseDeposit?: number;
-  condition?: number; // 0-100%
-  age?: number; // years
-  manufacturingYear?: number; // год производства
-  purchaseDate?: { day: number; month: number; year: number }; // дата покупки
-  maintenanceCost?: number; // расходы на обслуживание в месяц
-  efficiency?: number; // эффективность 0-100%, снижается с возрастом
-  lifecycleStatus?: 'new' | 'good' | 'aging' | 'old' | 'retire'; // статус жизненного цикла
-  availableFrom?: number; // год начала доступности в игре
-  availableTo?: number; // год окончания доступности (null = до сих пор производится)
-  firstFlight?: number; // год первого полета
-  productionStatus?: 'active' | 'discontinued'; // статус производства
-  imageUrl?: string;
-  status?: 'available' | 'leased' | 'owned';
+  leaseCost: number;
+  leaseDeposit: number;
   category: 'narrow-body' | 'wide-body' | 'regional' | 'long-haul';
-  seatConfiguration?: SeatConfiguration;
-  configurationName?: string;
-  // Cargo support
   aircraftType?: 'passenger' | 'cargo' | 'combi';
-  cargoCapability?: {
-    maxWeight: number; // kg
-    maxVolume: number; // cubic meters
-  };
+  firstFlight?: number;
+  availableFrom?: number;
+  availableTo?: number;
+  productionStatus?: 'in-production' | 'discontinued';
+  status: 'available' | 'owned' | 'leased';
+  condition?: number;
+  purchaseDate?: { day: number; month: number; year: number };
+  registrationNumber?: string;
+  seatConfiguration?: SeatConfiguration;
+  cargoCapability?: { maxWeight: number; maxVolume: number };
+  maintenanceCost?: number;
 }
 
+// ===== Seat Configuration =====
 export interface SeatConfiguration {
-  firstClass: number;
-  business: number;
-  premiumEconomy: number;
   economy: number;
+  premiumEconomy: number;
+  business: number;
+  firstClass: number;
   total: number;
-  amenities?: CabinAmenities;
-  classNames?: {
-    first: { name: string; color: string };
-    business: { name: string; color: string };
-    premiumEconomy: { name: string; color: string };
-    economy: { name: string; color: string };
-  };
-}
-
-export interface CabinAmenities {
-  first: {
-    ife: boolean;
-    wifi: boolean;
-    usb: boolean;
-    power: boolean;
-    meals: boolean;
-    extraLegroom: boolean;
-  };
-  business: {
-    ife: boolean;
-    wifi: boolean;
-    usb: boolean;
-    power: boolean;
-    meals: boolean;
-    extraLegroom: boolean;
-  };
-  premiumEconomy: {
-    ife: boolean;
-    wifi: boolean;
-    usb: boolean;
-    power: boolean;
-    meals: boolean;
-    extraLegroom: boolean;
-  };
-  economy: {
-    ife: boolean;
-    wifi: boolean;
-    usb: boolean;
-    power: boolean;
-    meals: boolean;
-    extraLegroom: boolean;
-  };
 }
 
 export interface SavedConfiguration {
@@ -88,195 +67,784 @@ export interface SavedConfiguration {
   name: string;
   aircraftModel: string;
   configuration: SeatConfiguration;
-  createdDate: string;
+  createdAt: string;
 }
 
-// In-Flight Service Types
-export type MealQuality = 'none' | 'one-meal' | 'two-meals' | 'hot-meal' | '3-course' | '5-course';
-
-export interface MealOption {
-  quality: MealQuality;
-  name: string;
-  cost: number; // Cost per passenger
-  defaultPrice: number; // Default price to charge
-}
+// ===== In-Flight Service =====
+export type MealQuality = 'none' | 'snack' | 'basic' | 'standard' | 'premium' | 'gourmet';
 
 export interface BeverageConfig {
-  nonAlcoholic: {
-    enabled: boolean;
-    quantity: number; // Items per passenger
-    cost: number;
-  };
-  softDrinks: {
-    enabled: boolean;
-    quantity: number;
-    cost: number;
-  };
-  alcoholic: {
-    enabled: boolean;
-    quantity: number; // Beer, wine, spirits
-    cost: number;
-  };
-  liquors: {
-    enabled: boolean;
-    quantity: number;
-    cost: number;
-  };
+  nonAlcoholic: { enabled: boolean; quantity: number; cost: number };
+  softDrinks: { enabled: boolean; quantity: number; cost: number };
+  alcoholic: { enabled: boolean; quantity: number; cost: number };
+  liquors: { enabled: boolean; quantity: number; cost: number };
 }
 
 export interface IFSClassConfig {
-  meal: {
-    quality: MealQuality;
-    price: number; // Price to charge passenger (0 = free)
-  };
+  meal: { quality: MealQuality; price: number };
   beverages: BeverageConfig;
 }
 
 export interface IFSProfile {
   id: string;
   name: string;
-  firstClass: IFSClassConfig;
-  business: IFSClassConfig;
-  premiumEconomy: IFSClassConfig;
   economy: IFSClassConfig;
-  createdDate: string;
+  premiumEconomy: IFSClassConfig;
+  business: IFSClassConfig;
+  firstClass: IFSClassConfig;
+  createdAt: string;
 }
 
-// Available meal options
-export const mealOptions: Record<MealQuality, MealOption> = {
-  'none': { quality: 'none', name: 'None', cost: 0, defaultPrice: 0 },
-  'one-meal': { quality: 'one-meal', name: 'One Meal', cost: 5, defaultPrice: 0 },
-  'two-meals': { quality: 'two-meals', name: 'Two Meals', cost: 10, defaultPrice: 0 },
-  'hot-meal': { quality: 'hot-meal', name: 'High-Quality Hot Meal', cost: 16, defaultPrice: 0 },
-  '3-course': { quality: '3-course', name: '3-Course Meal', cost: 50, defaultPrice: 0 },
-  '5-course': { quality: '5-course', name: '5-Course Meal', cost: 60, defaultPrice: 0 },
+export const mealOptions: Record<MealQuality, { name: string; cost: number; quality: MealQuality; description: string }> = {
+  'none': { name: 'No Meal', cost: 0, quality: 'none', description: 'No meal service' },
+  'snack': { name: 'Snack Box', cost: 3, quality: 'snack', description: 'Light snack with drink' },
+  'basic': { name: 'Basic Meal', cost: 8, quality: 'basic', description: 'Simple hot or cold meal' },
+  'standard': { name: 'Standard Meal', cost: 15, quality: 'standard', description: 'Full meal with sides' },
+  'premium': { name: 'Premium Meal', cost: 30, quality: 'premium', description: 'Chef-prepared multi-course' },
+  'gourmet': { name: 'Gourmet Dining', cost: 60, quality: 'gourmet', description: 'Fine dining experience' },
 };
 
+// ===== Delivery =====
+export type DeliveryType = 'new' | 'used' | 'lease';
+export type DeliveryStatus = 'ordered' | 'manufacturing' | 'testing' | 'in-transit' | 'delivered';
+
+export interface DeliveryOrder {
+  id: string;
+  aircraftId: string;
+  manufacturer: string;
+  model: string;
+  variant?: string;
+  category: 'narrow-body' | 'wide-body' | 'regional' | 'long-haul';
+  aircraftType?: 'passenger' | 'cargo' | 'combi';
+  seats: number;
+  range: number;
+  fuelConsumption: number;
+  purchasePrice: number;
+  totalCost: number;
+  deliveryType: DeliveryType;
+  status: DeliveryStatus;
+  orderDate: { day: number; month: number; year: number };
+  estimatedDelivery: { day: number; month: number; year: number };
+  actualDelivery?: { day: number; month: number; year: number };
+  daysRemaining: number;
+  totalDeliveryDays: number;
+  progress: number;
+  isStarterBonus?: boolean;
+  seatConfiguration?: SeatConfiguration;
+  cargoCapability?: { maxWeight: number; maxVolume: number };
+}
+
+export const STARTER_BONUS_LIMIT = 3;
+
+export const DELIVERY_TIMES: Record<string, Record<DeliveryType, { min: number; max: number }>> = {
+  'regional': {
+    'new': { min: 60, max: 120 },
+    'used': { min: 14, max: 30 },
+    'lease': { min: 7, max: 21 },
+  },
+  'narrow-body': {
+    'new': { min: 90, max: 180 },
+    'used': { min: 21, max: 45 },
+    'lease': { min: 10, max: 30 },
+  },
+  'wide-body': {
+    'new': { min: 180, max: 365 },
+    'used': { min: 30, max: 60 },
+    'lease': { min: 14, max: 45 },
+  },
+  'long-haul': {
+    'new': { min: 240, max: 480 },
+    'used': { min: 45, max: 90 },
+    'lease': { min: 21, max: 60 },
+  },
+};
+
+// ===== Route =====
+export interface Route {
+  id: string;
+  from: string;
+  to: string;
+  distance: number;
+  aircraftModel: string;
+  routeType?: 'passenger' | 'cargo';
+  pricing: {
+    economy: number;
+    premiumEconomy: number;
+    business: number;
+    firstClass: number;
+  };
+  demand: {
+    economy: number;
+    premiumEconomy: number;
+    business: number;
+    firstClass: number;
+  };
+  loadFactor?: {
+    economy: number;
+    premiumEconomy: number;
+    business: number;
+    firstClass: number;
+    overall: number;
+  };
+  cargo?: {
+    capacity: number;
+    demand: number;
+    pricePerKg: number;
+    loadFactor: number;
+  };
+  dailyProfit: number;
+  status: 'active' | 'inactive';
+  isNewRoute?: boolean;
+}
+
+// ===== Hub System =====
+export type HubFacilityType = 'vip-lounge' | 'mro-hangar' | 'crew-station' | 'cargo-terminal' | 'fuel-depot';
+
+export interface HubFacility {
+  type: HubFacilityType;
+  level: number;
+  builtDate?: { day: number; month: number; year: number };
+}
+
+export interface PlayerHub {
+  id: string;
+  airportCode: string;
+  airportName: string;
+  city: string;
+  country: string;
+  isMainHub: boolean;
+  openedDate: { day: number; month: number; year: number };
+  facilities: HubFacility[];
+  totalInvested: number;
+  monthlyBaseCost: number;
+}
+
+export const HUB_FACILITY_CONFIGS: Record<HubFacilityType, {
+  name: string;
+  icon: string;
+  description: string;
+  maxLevel: number;
+  levels: { cost: number; monthlyCost: number; bonus: string }[];
+}> = {
+  'vip-lounge': {
+    name: 'VIP Lounge',
+    icon: '🛋️',
+    description: 'Premium passenger lounge increasing load factor',
+    maxLevel: 3,
+    levels: [
+      { cost: 500000, monthlyCost: 15000, bonus: '+3% load factor' },
+      { cost: 1200000, monthlyCost: 30000, bonus: '+5% load factor' },
+      { cost: 2500000, monthlyCost: 50000, bonus: '+8% load factor' },
+    ],
+  },
+  'mro-hangar': {
+    name: 'MRO Hangar',
+    icon: '🔧',
+    description: 'Maintenance facility reducing costs',
+    maxLevel: 3,
+    levels: [
+      { cost: 800000, monthlyCost: 20000, bonus: '-5% maintenance cost' },
+      { cost: 1800000, monthlyCost: 40000, bonus: '-10% maintenance cost' },
+      { cost: 3500000, monthlyCost: 65000, bonus: '-15% maintenance cost' },
+    ],
+  },
+  'crew-station': {
+    name: 'Crew Station',
+    icon: '👨‍✈️',
+    description: 'Crew management center reducing costs',
+    maxLevel: 3,
+    levels: [
+      { cost: 400000, monthlyCost: 12000, bonus: '-3% crew cost' },
+      { cost: 1000000, monthlyCost: 25000, bonus: '-6% crew cost' },
+      { cost: 2000000, monthlyCost: 45000, bonus: '-10% crew cost' },
+    ],
+  },
+  'cargo-terminal': {
+    name: 'Cargo Terminal',
+    icon: '📦',
+    description: 'Cargo handling facility increasing capacity',
+    maxLevel: 3,
+    levels: [
+      { cost: 600000, monthlyCost: 18000, bonus: '+5% cargo capacity' },
+      { cost: 1500000, monthlyCost: 35000, bonus: '+10% cargo capacity' },
+      { cost: 3000000, monthlyCost: 55000, bonus: '+15% cargo capacity' },
+    ],
+  },
+  'fuel-depot': {
+    name: 'Fuel Depot',
+    icon: '⛽',
+    description: 'Fuel storage facility for discounted fuel purchases',
+    maxLevel: 3,
+    levels: [
+      { cost: 700000, monthlyCost: 16000, bonus: '+50,000 gal capacity' },
+      { cost: 1600000, monthlyCost: 32000, bonus: '+150,000 gal capacity' },
+      { cost: 3200000, monthlyCost: 52000, bonus: '+300,000 gal capacity' },
+    ],
+  },
+};
+
+export function getHubBonuses(hub?: PlayerHub): {
+  loadFactorBonus: number;
+  maintenanceDiscount: number;
+  crewCostDiscount: number;
+  cargoCapacityBonus: number;
+} {
+  if (!hub) return { loadFactorBonus: 0, maintenanceDiscount: 0, crewCostDiscount: 0, cargoCapacityBonus: 0 };
+
+  let loadFactorBonus = 0;
+  let maintenanceDiscount = 0;
+  let crewCostDiscount = 0;
+  let cargoCapacityBonus = 0;
+
+  hub.facilities.forEach(f => {
+    const config = HUB_FACILITY_CONFIGS[f.type];
+    if (!config) return;
+    switch (f.type) {
+      case 'vip-lounge':
+        loadFactorBonus += [3, 5, 8][f.level - 1] || 0;
+        break;
+      case 'mro-hangar':
+        maintenanceDiscount += [5, 10, 15][f.level - 1] || 0;
+        break;
+      case 'crew-station':
+        crewCostDiscount += [3, 6, 10][f.level - 1] || 0;
+        break;
+      case 'cargo-terminal':
+        cargoCapacityBonus += [5, 10, 15][f.level - 1] || 0;
+        break;
+      case 'fuel-depot':
+        // Fuel depot bonuses handled separately via getFuelDepotCapacity
+        break;
+    }
+  });
+
+  return { loadFactorBonus, maintenanceDiscount, crewCostDiscount, cargoCapacityBonus };
+}
+
+export function getFuelDepotCapacity(hubs: PlayerHub[]): number {
+  let total = 0;
+  hubs.forEach(hub => {
+    hub.facilities.forEach(f => {
+      if (f.type === 'fuel-depot') {
+        total += [50000, 150000, 300000][f.level - 1] || 0;
+      }
+    });
+  });
+  return total;
+}
+
+export const HUB_OPENING_COSTS: Record<string, number> = {
+  'large': 500000,
+  'medium': 300000,
+  'small': 150000,
+};
+
+export const HUB_MONTHLY_BASE_COST: Record<string, number> = {
+  'large': 25000,
+  'medium': 15000,
+  'small': 8000,
+};
+
+// ===== Airport (rich version for overlays) =====
 export interface Airport {
   code: string;
   name: string;
   city: string;
   country: string;
   countryCode: string;
+  continent: string;
   lat: number;
   lng: number;
-  size: 'hub' | 'major' | 'regional';
-  
-  // Реальная инфраструктура
-  terminals: number; // количество терминалов
-  runways: number; // количество взлетно-посадочных полос
-  annualPassengers: number; // годовой пассажиропоток (миллионы)
-  
-  // Система слотов
-  slots: {
-    total: number; // всего слотов в сутки
-    occupied: number; // занято другими авиакомпаниями
-    playerOwned: number; // принадлежит игроку
-    available: number; // доступно для покупки/аренды
-    slotCost: number; // стоимость аренды 1 слота в месяц
-    purchaseCost: number; // стоимость покупки слота
-  };
-  
-  // Удобства и услуги
+  size: 'large' | 'medium' | 'small';
+  runways: number;
+  terminals: number;
+  annualPassengers: number;
+  demandMultiplier: number;
+  operatingCost: number;
+  competitionLevel: 'high' | 'medium' | 'low';
   facilities: {
-    lounge: boolean; // есть ли lounge игрока
-    maintenance: boolean; // есть ли ангар для обслуживания
-    cargo: boolean; // грузовые операции
-    refueling: boolean; // заправка
+    lounge: boolean;
+    maintenance: boolean;
+    cargo: boolean;
+    refueling: boolean;
   };
-  
-  // Экономика
-  demandMultiplier: number; // множитель спроса (1.0 = средний, >1 = высокий спрос)
-  competitionLevel: 'low' | 'medium' | 'high'; // уровень конкуренции
-  operatingCost: number; // операционные расходы на рейс
-  
-  // Ограничения
+  slots: {
+    total: number;
+    occupied: number;
+    available: number;
+    playerOwned: number;
+    slotCost: number;
+    purchaseCost: number;
+  };
   restrictions: {
-    curfew: boolean; // есть ли комендантский час
-    noiseRestrictions: boolean; // ограничения по шуму
-    slotCoordinated: boolean; // координированный аэропорт (сложнее получить слоты)
+    curfew: boolean;
+    noiseRestrictions: boolean;
+    slotCoordinated: boolean;
   };
 }
 
-export interface Route {
-  id: string;
-  from: string;
-  to: string;
-  distance: number;
-  ticketPrice: number;
-  demand: number;
-  dailyProfit: number;
-  aircraftId: string;
-  status: 'active' | 'inactive';
-  
-  // Weekly Schedule Data
-  flightsPerDay?: number; // Среднее количество рейсов в день (для обратной совместимости)
-  weeklySchedule?: {
-    flights: Array<{
-      id: string;
-      day: number; // 0-6 (Mon-Sun)
-      departureTime: number; // Minutes from midnight
-      flightDuration: number; // Minutes
-      turnaroundTime: number; // Minutes
-      isRepositionFlight?: boolean; // Ferry flight flag
-    }>;
-    totalFlightsPerWeek: number;
-    averageFlightsPerDay: number;
-  };
-}
+// ===== Country Flags =====
+export const countryFlags: Record<string, string> = {
+  'US': '🇺🇸', 'CA': '🇨🇦', 'MX': '🇲🇽', 'GB': '🇬🇧', 'FR': '🇫🇷',
+  'DE': '🇩🇪', 'NL': '🇳🇱', 'ES': '🇪🇸', 'IT': '🇮🇹', 'CH': '🇨🇭',
+  'AT': '🇦🇹', 'SE': '🇸🇪', 'NO': '🇳🇴', 'DK': '🇩🇰', 'FI': '🇫🇮',
+  'IE': '🇮🇪', 'PT': '🇵🇹', 'GR': '🇬🇷', 'PL': '🇵🇱', 'CZ': '🇨🇿',
+  'TR': '🇹🇷', 'RU': '🇷🇺', 'AE': '🇦🇪', 'SA': '🇸🇦', 'QA': '🇶🇦',
+  'IL': '🇮🇱', 'EG': '🇪🇬', 'ZA': '🇿🇦', 'NG': '🇳🇬', 'KE': '🇰🇪',
+  'ET': '🇪🇹', 'MA': '🇲🇦', 'TN': '🇹🇳',
+  'CN': '🇨🇳', 'JP': '🇯🇵', 'KR': '🇰🇷', 'IN': '🇮🇳', 'SG': '🇸🇬',
+  'TH': '🇹🇭', 'MY': '🇲🇾', 'ID': '🇮🇩', 'PH': '🇵🇭', 'VN': '🇻🇳',
+  'HK': '🇭🇰', 'TW': '🇹🇼', 'PK': '🇵🇰', 'BD': '🇧🇩', 'LK': '🇱🇰',
+  'AU': '🇦🇺', 'NZ': '🇳🇿', 'FJ': '🇫🇯',
+  'BR': '🇧🇷', 'AR': '🇦🇷', 'CL': '🇨🇱', 'CO': '🇨🇴', 'PE': '🇵🇪',
+  'PA': '🇵🇦', 'JM': '🇯🇲', 'CU': '🇨🇺', 'DO': '🇩🇴',
+  'BE': '🇧🇪', 'LU': '🇱🇺', 'IS': '🇮🇸', 'RO': '🇷🇴', 'HU': '🇭🇺',
+  'BG': '🇧🇬', 'HR': '🇭🇷', 'RS': '🇷🇸', 'UA': '🇺🇦', 'BY': '🇧🇾',
+  'KZ': '🇰🇿', 'UZ': '🇺🇿', 'GE': '🇬🇪', 'AM': '🇦🇲', 'AZ': '🇦🇿',
+  'JO': '🇯🇴', 'LB': '🇱🇧', 'KW': '🇰🇼', 'BH': '🇧🇭', 'OM': '🇴🇲',
+  'MM': '🇲🇲', 'KH': '🇰🇭', 'LA': '🇱🇦', 'NP': '🇳🇵', 'MN': '🇲🇳',
+  'MV': '🇲🇻',
+};
 
-// Staff Management Types
-export type StaffRole = 'pilot' | 'mechanic' | 'ground-staff';
-export type ExperienceLevel = 'junior' | 'standard' | 'senior' | 'expert';
-export type AircraftCertification = 'narrow-body' | 'wide-body' | 'regional' | 'all';
-
-export interface StaffMember {
-  id: string;
-  name: string;
-  role: StaffRole;
-  experienceLevel: ExperienceLevel;
-  monthlySalary: number;
-  hireDate: { day: number; month: number; year: number };
-  certifications?: AircraftCertification[]; // For pilots
-  hoursFlown?: number; // For pilots
-  efficiency?: number; // 0-100%, affects performance
-}
-
-export interface StaffRequirements {
-  pilots: number;
-  mechanics: number;
-  groundStaff: number;
-}
-
-// Salary ranges by role and experience
-export const SALARY_RANGES = {
-  pilot: {
-    junior: { min: 8000, max: 12000 },      // Junior Captain
-    standard: { min: 12000, max: 18000 },   // Standard Captain
-    senior: { min: 18000, max: 25000 },     // Senior Captain
-    expert: { min: 25000, max: 35000 },     // Expert Captain
+// ===== Rich Airports Database =====
+export const airports: Airport[] = [
+  // North America
+  {
+    code: 'JFK', name: 'John F. Kennedy International', city: 'New York', country: 'United States', countryCode: 'US', continent: 'North America',
+    lat: 40.6413, lng: -73.7781, size: 'large', runways: 4, terminals: 6, annualPassengers: 62,
+    demandMultiplier: 1.5, operatingCost: 45000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 120, occupied: 85, available: 30, playerOwned: 5, slotCost: 25000, purchaseCost: 750000 },
+    restrictions: { curfew: false, noiseRestrictions: true, slotCoordinated: true },
   },
-  mechanic: {
-    junior: { min: 4000, max: 5500 },
-    standard: { min: 5500, max: 7500 },
-    senior: { min: 7500, max: 10000 },
-    expert: { min: 10000, max: 13000 },
+  {
+    code: 'LAX', name: 'Los Angeles International', city: 'Los Angeles', country: 'United States', countryCode: 'US', continent: 'North America',
+    lat: 33.9416, lng: -118.4085, size: 'large', runways: 4, terminals: 9, annualPassengers: 88,
+    demandMultiplier: 1.4, operatingCost: 42000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 140, occupied: 95, available: 40, playerOwned: 5, slotCost: 22000, purchaseCost: 700000 },
+    restrictions: { curfew: false, noiseRestrictions: true, slotCoordinated: true },
   },
-  'ground-staff': {
-    junior: { min: 2000, max: 3000 },
-    standard: { min: 3000, max: 4500 },
-    senior: { min: 4500, max: 6000 },
-    expert: { min: 6000, max: 8000 },
+  {
+    code: 'ORD', name: "O'Hare International", city: 'Chicago', country: 'United States', countryCode: 'US', continent: 'North America',
+    lat: 41.9742, lng: -87.9073, size: 'large', runways: 4, terminals: 4, annualPassengers: 83,
+    demandMultiplier: 1.3, operatingCost: 40000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 130, occupied: 90, available: 35, playerOwned: 5, slotCost: 20000, purchaseCost: 650000 },
+    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true },
   },
-} as const;
+  {
+    code: 'DFW', name: 'Dallas/Fort Worth International', city: 'Dallas', country: 'United States', countryCode: 'US', continent: 'North America',
+    lat: 32.8998, lng: -97.0403, size: 'large', runways: 4, terminals: 5, annualPassengers: 73,
+    demandMultiplier: 1.2, operatingCost: 35000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 120, occupied: 80, available: 35, playerOwned: 5, slotCost: 18000, purchaseCost: 600000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'ATL', name: 'Hartsfield-Jackson Atlanta International', city: 'Atlanta', country: 'United States', countryCode: 'US', continent: 'North America',
+    lat: 33.6407, lng: -84.4277, size: 'large', runways: 5, terminals: 7, annualPassengers: 93,
+    demandMultiplier: 1.3, operatingCost: 38000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 150, occupied: 110, available: 35, playerOwned: 5, slotCost: 20000, purchaseCost: 650000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'MIA', name: 'Miami International', city: 'Miami', country: 'United States', countryCode: 'US', continent: 'North America',
+    lat: 25.7959, lng: -80.2870, size: 'large', runways: 4, terminals: 3, annualPassengers: 51,
+    demandMultiplier: 1.3, operatingCost: 36000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 100, occupied: 65, available: 30, playerOwned: 5, slotCost: 18000, purchaseCost: 550000 },
+    restrictions: { curfew: false, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'SFO', name: 'San Francisco International', city: 'San Francisco', country: 'United States', countryCode: 'US', continent: 'North America',
+    lat: 37.6213, lng: -122.3790, size: 'large', runways: 4, terminals: 4, annualPassengers: 57,
+    demandMultiplier: 1.3, operatingCost: 40000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 110, occupied: 75, available: 30, playerOwned: 5, slotCost: 22000, purchaseCost: 680000 },
+    restrictions: { curfew: false, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'YYZ', name: 'Toronto Pearson International', city: 'Toronto', country: 'Canada', countryCode: 'CA', continent: 'North America',
+    lat: 43.6777, lng: -79.6248, size: 'large', runways: 3, terminals: 2, annualPassengers: 50,
+    demandMultiplier: 1.2, operatingCost: 32000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 90, occupied: 60, available: 25, playerOwned: 5, slotCost: 16000, purchaseCost: 500000 },
+    restrictions: { curfew: false, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'YVR', name: 'Vancouver International', city: 'Vancouver', country: 'Canada', countryCode: 'CA', continent: 'North America',
+    lat: 49.1939, lng: -123.1844, size: 'medium', runways: 3, terminals: 2, annualPassengers: 26,
+    demandMultiplier: 1.1, operatingCost: 28000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 70, occupied: 45, available: 20, playerOwned: 5, slotCost: 14000, purchaseCost: 400000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  {
+    code: 'MEX', name: 'Mexico City International', city: 'Mexico City', country: 'Mexico', countryCode: 'MX', continent: 'North America',
+    lat: 19.4363, lng: -99.0721, size: 'large', runways: 2, terminals: 2, annualPassengers: 50,
+    demandMultiplier: 1.2, operatingCost: 25000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 80, occupied: 55, available: 20, playerOwned: 5, slotCost: 12000, purchaseCost: 380000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  // Europe
+  {
+    code: 'LHR', name: 'London Heathrow', city: 'London', country: 'United Kingdom', countryCode: 'GB', continent: 'Europe',
+    lat: 51.4700, lng: -0.4543, size: 'large', runways: 2, terminals: 5, annualPassengers: 80,
+    demandMultiplier: 1.5, operatingCost: 50000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 100, occupied: 85, available: 10, playerOwned: 5, slotCost: 35000, purchaseCost: 1200000 },
+    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'CDG', name: 'Paris Charles de Gaulle', city: 'Paris', country: 'France', countryCode: 'FR', continent: 'Europe',
+    lat: 49.0097, lng: 2.5479, size: 'large', runways: 4, terminals: 3, annualPassengers: 76,
+    demandMultiplier: 1.4, operatingCost: 42000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 120, occupied: 85, available: 30, playerOwned: 5, slotCost: 28000, purchaseCost: 900000 },
+    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'FRA', name: 'Frankfurt Airport', city: 'Frankfurt', country: 'Germany', countryCode: 'DE', continent: 'Europe',
+    lat: 50.0379, lng: 8.5622, size: 'large', runways: 4, terminals: 2, annualPassengers: 70,
+    demandMultiplier: 1.4, operatingCost: 40000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 110, occupied: 80, available: 25, playerOwned: 5, slotCost: 25000, purchaseCost: 850000 },
+    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'AMS', name: 'Amsterdam Schiphol', city: 'Amsterdam', country: 'Netherlands', countryCode: 'NL', continent: 'Europe',
+    lat: 52.3105, lng: 4.7683, size: 'large', runways: 5, terminals: 1, annualPassengers: 72,
+    demandMultiplier: 1.3, operatingCost: 38000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 100, occupied: 75, available: 20, playerOwned: 5, slotCost: 24000, purchaseCost: 800000 },
+    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'MAD', name: 'Adolfo Suarez Madrid-Barajas', city: 'Madrid', country: 'Spain', countryCode: 'ES', continent: 'Europe',
+    lat: 40.4983, lng: -3.5676, size: 'large', runways: 4, terminals: 4, annualPassengers: 62,
+    demandMultiplier: 1.2, operatingCost: 32000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 100, occupied: 65, available: 30, playerOwned: 5, slotCost: 18000, purchaseCost: 600000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'BCN', name: 'Barcelona El Prat', city: 'Barcelona', country: 'Spain', countryCode: 'ES', continent: 'Europe',
+    lat: 41.2974, lng: 2.0833, size: 'medium', runways: 3, terminals: 2, annualPassengers: 52,
+    demandMultiplier: 1.2, operatingCost: 28000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 80, occupied: 55, available: 20, playerOwned: 5, slotCost: 16000, purchaseCost: 500000 },
+    restrictions: { curfew: false, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'FCO', name: 'Leonardo da Vinci-Fiumicino', city: 'Rome', country: 'Italy', countryCode: 'IT', continent: 'Europe',
+    lat: 41.8003, lng: 12.2389, size: 'large', runways: 3, terminals: 4, annualPassengers: 49,
+    demandMultiplier: 1.2, operatingCost: 30000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 90, occupied: 60, available: 25, playerOwned: 5, slotCost: 18000, purchaseCost: 550000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'IST', name: 'Istanbul Airport', city: 'Istanbul', country: 'Turkey', countryCode: 'TR', continent: 'Europe',
+    lat: 41.2608, lng: 28.7418, size: 'large', runways: 5, terminals: 1, annualPassengers: 90,
+    demandMultiplier: 1.4, operatingCost: 28000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 140, occupied: 90, available: 45, playerOwned: 5, slotCost: 15000, purchaseCost: 480000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'SVO', name: 'Sheremetyevo International', city: 'Moscow', country: 'Russia', countryCode: 'RU', continent: 'Europe',
+    lat: 55.9726, lng: 37.4146, size: 'large', runways: 3, terminals: 4, annualPassengers: 50,
+    demandMultiplier: 1.2, operatingCost: 25000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 90, occupied: 60, available: 25, playerOwned: 5, slotCost: 12000, purchaseCost: 400000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  // Asia
+  {
+    code: 'NRT', name: 'Narita International', city: 'Tokyo', country: 'Japan', countryCode: 'JP', continent: 'Asia',
+    lat: 35.7647, lng: 140.3864, size: 'large', runways: 2, terminals: 3, annualPassengers: 45,
+    demandMultiplier: 1.4, operatingCost: 45000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 80, occupied: 60, available: 15, playerOwned: 5, slotCost: 30000, purchaseCost: 1000000 },
+    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'HND', name: 'Tokyo Haneda', city: 'Tokyo', country: 'Japan', countryCode: 'JP', continent: 'Asia',
+    lat: 35.5494, lng: 139.7798, size: 'large', runways: 4, terminals: 3, annualPassengers: 87,
+    demandMultiplier: 1.5, operatingCost: 48000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 100, occupied: 85, available: 10, playerOwned: 5, slotCost: 35000, purchaseCost: 1200000 },
+    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'ICN', name: 'Incheon International', city: 'Seoul', country: 'South Korea', countryCode: 'KR', continent: 'Asia',
+    lat: 37.4602, lng: 126.4407, size: 'large', runways: 4, terminals: 2, annualPassengers: 71,
+    demandMultiplier: 1.3, operatingCost: 35000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 100, occupied: 70, available: 25, playerOwned: 5, slotCost: 20000, purchaseCost: 650000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'PEK', name: 'Beijing Capital International', city: 'Beijing', country: 'China', countryCode: 'CN', continent: 'Asia',
+    lat: 40.0799, lng: 116.6031, size: 'large', runways: 3, terminals: 3, annualPassengers: 100,
+    demandMultiplier: 1.4, operatingCost: 30000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 130, occupied: 100, available: 25, playerOwned: 5, slotCost: 18000, purchaseCost: 600000 },
+    restrictions: { curfew: false, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'PVG', name: 'Shanghai Pudong International', city: 'Shanghai', country: 'China', countryCode: 'CN', continent: 'Asia',
+    lat: 31.1443, lng: 121.8083, size: 'large', runways: 4, terminals: 2, annualPassengers: 76,
+    demandMultiplier: 1.3, operatingCost: 28000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 120, occupied: 85, available: 30, playerOwned: 5, slotCost: 16000, purchaseCost: 520000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'HKG', name: 'Hong Kong International', city: 'Hong Kong', country: 'Hong Kong', countryCode: 'HK', continent: 'Asia',
+    lat: 22.3080, lng: 113.9185, size: 'large', runways: 2, terminals: 2, annualPassengers: 72,
+    demandMultiplier: 1.5, operatingCost: 42000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 80, occupied: 65, available: 10, playerOwned: 5, slotCost: 30000, purchaseCost: 1000000 },
+    restrictions: { curfew: false, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'SIN', name: 'Singapore Changi', city: 'Singapore', country: 'Singapore', countryCode: 'SG', continent: 'Asia',
+    lat: 1.3644, lng: 103.9915, size: 'large', runways: 3, terminals: 4, annualPassengers: 68,
+    demandMultiplier: 1.5, operatingCost: 40000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 100, occupied: 70, available: 25, playerOwned: 5, slotCost: 25000, purchaseCost: 800000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'BKK', name: 'Suvarnabhumi Airport', city: 'Bangkok', country: 'Thailand', countryCode: 'TH', continent: 'Asia',
+    lat: 13.6900, lng: 100.7501, size: 'large', runways: 2, terminals: 1, annualPassengers: 63,
+    demandMultiplier: 1.3, operatingCost: 25000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 90, occupied: 65, available: 20, playerOwned: 5, slotCost: 14000, purchaseCost: 450000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'DEL', name: 'Indira Gandhi International', city: 'Delhi', country: 'India', countryCode: 'IN', continent: 'Asia',
+    lat: 28.5562, lng: 77.1000, size: 'large', runways: 3, terminals: 3, annualPassengers: 72,
+    demandMultiplier: 1.3, operatingCost: 22000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 100, occupied: 70, available: 25, playerOwned: 5, slotCost: 12000, purchaseCost: 380000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'BOM', name: 'Chhatrapati Shivaji Maharaj International', city: 'Mumbai', country: 'India', countryCode: 'IN', continent: 'Asia',
+    lat: 19.0896, lng: 72.8656, size: 'large', runways: 2, terminals: 2, annualPassengers: 50,
+    demandMultiplier: 1.2, operatingCost: 20000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 80, occupied: 60, available: 15, playerOwned: 5, slotCost: 10000, purchaseCost: 350000 },
+    restrictions: { curfew: false, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'CGK', name: 'Soekarno-Hatta International', city: 'Jakarta', country: 'Indonesia', countryCode: 'ID', continent: 'Asia',
+    lat: -6.1256, lng: 106.6559, size: 'large', runways: 3, terminals: 3, annualPassengers: 66,
+    demandMultiplier: 1.2, operatingCost: 20000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 90, occupied: 60, available: 25, playerOwned: 5, slotCost: 10000, purchaseCost: 320000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  {
+    code: 'KUL', name: 'Kuala Lumpur International', city: 'Kuala Lumpur', country: 'Malaysia', countryCode: 'MY', continent: 'Asia',
+    lat: 2.7456, lng: 101.7099, size: 'large', runways: 3, terminals: 2, annualPassengers: 63,
+    demandMultiplier: 1.2, operatingCost: 22000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 90, occupied: 55, available: 30, playerOwned: 5, slotCost: 12000, purchaseCost: 380000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  // Middle East
+  {
+    code: 'DXB', name: 'Dubai International', city: 'Dubai', country: 'United Arab Emirates', countryCode: 'AE', continent: 'Middle East',
+    lat: 25.2532, lng: 55.3657, size: 'large', runways: 2, terminals: 3, annualPassengers: 89,
+    demandMultiplier: 1.6, operatingCost: 35000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 110, occupied: 85, available: 20, playerOwned: 5, slotCost: 28000, purchaseCost: 900000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'DOH', name: 'Hamad International', city: 'Doha', country: 'Qatar', countryCode: 'QA', continent: 'Middle East',
+    lat: 25.2731, lng: 51.6081, size: 'large', runways: 2, terminals: 1, annualPassengers: 46,
+    demandMultiplier: 1.5, operatingCost: 32000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 80, occupied: 50, available: 25, playerOwned: 5, slotCost: 22000, purchaseCost: 700000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  {
+    code: 'AUH', name: 'Abu Dhabi International', city: 'Abu Dhabi', country: 'United Arab Emirates', countryCode: 'AE', continent: 'Middle East',
+    lat: 24.4330, lng: 54.6511, size: 'large', runways: 2, terminals: 3, annualPassengers: 24,
+    demandMultiplier: 1.3, operatingCost: 28000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 70, occupied: 40, available: 25, playerOwned: 5, slotCost: 18000, purchaseCost: 580000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  // Oceania
+  {
+    code: 'SYD', name: 'Sydney Kingsford Smith', city: 'Sydney', country: 'Australia', countryCode: 'AU', continent: 'Oceania',
+    lat: -33.9461, lng: 151.1772, size: 'large', runways: 3, terminals: 3, annualPassengers: 44,
+    demandMultiplier: 1.3, operatingCost: 38000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 85, occupied: 60, available: 20, playerOwned: 5, slotCost: 22000, purchaseCost: 700000 },
+    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true },
+  },
+  {
+    code: 'MEL', name: 'Melbourne Airport', city: 'Melbourne', country: 'Australia', countryCode: 'AU', continent: 'Oceania',
+    lat: -37.6733, lng: 144.8430, size: 'medium', runways: 2, terminals: 4, annualPassengers: 37,
+    demandMultiplier: 1.1, operatingCost: 30000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 70, occupied: 45, available: 20, playerOwned: 5, slotCost: 16000, purchaseCost: 500000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  // South America
+  {
+    code: 'GRU', name: 'Sao Paulo Guarulhos', city: 'Sao Paulo', country: 'Brazil', countryCode: 'BR', continent: 'South America',
+    lat: -23.4356, lng: -46.4731, size: 'large', runways: 2, terminals: 3, annualPassengers: 42,
+    demandMultiplier: 1.2, operatingCost: 28000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 80, occupied: 55, available: 20, playerOwned: 5, slotCost: 14000, purchaseCost: 420000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+  {
+    code: 'EZE', name: 'Ministro Pistarini', city: 'Buenos Aires', country: 'Argentina', countryCode: 'AR', continent: 'South America',
+    lat: -34.8222, lng: -58.5358, size: 'medium', runways: 2, terminals: 2, annualPassengers: 14,
+    demandMultiplier: 1.1, operatingCost: 22000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 60, occupied: 35, available: 20, playerOwned: 5, slotCost: 10000, purchaseCost: 300000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  {
+    code: 'SCL', name: 'Comodoro Arturo Merino Benitez', city: 'Santiago', country: 'Chile', countryCode: 'CL', continent: 'South America',
+    lat: -33.3930, lng: -70.7858, size: 'medium', runways: 2, terminals: 2, annualPassengers: 24,
+    demandMultiplier: 1.1, operatingCost: 24000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 60, occupied: 38, available: 17, playerOwned: 5, slotCost: 11000, purchaseCost: 350000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  // Africa
+  {
+    code: 'JNB', name: 'O.R. Tambo International', city: 'Johannesburg', country: 'South Africa', countryCode: 'ZA', continent: 'Africa',
+    lat: -26.1392, lng: 28.2460, size: 'large', runways: 2, terminals: 2, annualPassengers: 21,
+    demandMultiplier: 1.1, operatingCost: 22000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 70, occupied: 40, available: 25, playerOwned: 5, slotCost: 10000, purchaseCost: 320000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  {
+    code: 'CAI', name: 'Cairo International', city: 'Cairo', country: 'Egypt', countryCode: 'EG', continent: 'Africa',
+    lat: 30.1219, lng: 31.4056, size: 'medium', runways: 3, terminals: 3, annualPassengers: 16,
+    demandMultiplier: 1.1, operatingCost: 18000, competitionLevel: 'medium',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 60, occupied: 35, available: 20, playerOwned: 5, slotCost: 8000, purchaseCost: 250000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  {
+    code: 'ADD', name: 'Addis Ababa Bole International', city: 'Addis Ababa', country: 'Ethiopia', countryCode: 'ET', continent: 'Africa',
+    lat: 8.9779, lng: 38.7993, size: 'medium', runways: 2, terminals: 2, annualPassengers: 12,
+    demandMultiplier: 1.0, operatingCost: 15000, competitionLevel: 'low',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 50, occupied: 25, available: 20, playerOwned: 5, slotCost: 6000, purchaseCost: 200000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: false },
+  },
+  {
+    code: 'CAN', name: 'Guangzhou Baiyun International', city: 'Guangzhou', country: 'China', countryCode: 'CN', continent: 'Asia',
+    lat: 23.3925, lng: 113.2988, size: 'large', runways: 3, terminals: 2, annualPassengers: 73,
+    demandMultiplier: 1.3, operatingCost: 25000, competitionLevel: 'high',
+    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
+    slots: { total: 110, occupied: 75, available: 30, playerOwned: 5, slotCost: 14000, purchaseCost: 450000 },
+    restrictions: { curfew: false, noiseRestrictions: false, slotCoordinated: true },
+  },
+];
 
+// ===== Aircraft Database (for Markets) =====
+export const aircraftDatabase: Aircraft[] = [
+  {
+    id: 'b737-800', manufacturer: 'Boeing', model: '737-800', seats: 189, range: 5765,
+    fuelConsumption: 4.8, purchasePrice: 48500000, leaseCost: 130000, leaseDeposit: 1455000,
+    category: 'narrow-body', status: 'available', firstFlight: 1997, productionStatus: 'in-production',
+  },
+  {
+    id: 'b737-max8', manufacturer: 'Boeing', model: '737 MAX 8', seats: 210, range: 6570,
+    fuelConsumption: 4.2, purchasePrice: 55000000, leaseCost: 148000, leaseDeposit: 1650000,
+    category: 'narrow-body', status: 'available', firstFlight: 2016, productionStatus: 'in-production',
+  },
+  {
+    id: 'a320neo', manufacturer: 'Airbus', model: 'A320neo', seats: 195, range: 6500,
+    fuelConsumption: 4.0, purchasePrice: 52000000, leaseCost: 140000, leaseDeposit: 1560000,
+    category: 'narrow-body', status: 'available', firstFlight: 2014, productionStatus: 'in-production',
+  },
+  {
+    id: 'a321neo', manufacturer: 'Airbus', model: 'A321neo', seats: 244, range: 7400,
+    fuelConsumption: 4.5, purchasePrice: 60000000, leaseCost: 162000, leaseDeposit: 1800000,
+    category: 'narrow-body', status: 'available', firstFlight: 2016, productionStatus: 'in-production',
+  },
+  {
+    id: 'b787-9', manufacturer: 'Boeing', model: '787-9 Dreamliner', seats: 296, range: 14140,
+    fuelConsumption: 5.5, purchasePrice: 135000000, leaseCost: 365000, leaseDeposit: 4050000,
+    category: 'wide-body', status: 'available', firstFlight: 2013, productionStatus: 'in-production',
+  },
+  {
+    id: 'a350-900', manufacturer: 'Airbus', model: 'A350-900', seats: 325, range: 15000,
+    fuelConsumption: 5.3, purchasePrice: 145000000, leaseCost: 392000, leaseDeposit: 4350000,
+    category: 'wide-body', status: 'available', firstFlight: 2013, productionStatus: 'in-production',
+  },
+  {
+    id: 'b777-300er', manufacturer: 'Boeing', model: '777-300ER', seats: 396, range: 13650,
+    fuelConsumption: 6.8, purchasePrice: 165000000, leaseCost: 446000, leaseDeposit: 4950000,
+    category: 'wide-body', status: 'available', firstFlight: 2003, productionStatus: 'in-production',
+  },
+  {
+    id: 'a380-800', manufacturer: 'Airbus', model: 'A380-800', seats: 555, range: 15200,
+    fuelConsumption: 10.0, purchasePrice: 245000000, leaseCost: 662000, leaseDeposit: 7350000,
+    category: 'long-haul', status: 'available', firstFlight: 2005, productionStatus: 'discontinued',
+  },
+  {
+    id: 'b747-8', manufacturer: 'Boeing', model: '747-8', seats: 467, range: 14815,
+    fuelConsumption: 9.0, purchasePrice: 210000000, leaseCost: 567000, leaseDeposit: 6300000,
+    category: 'long-haul', status: 'available', firstFlight: 2010, productionStatus: 'discontinued',
+  },
+  {
+    id: 'erj-175', manufacturer: 'Embraer', model: 'E175', seats: 88, range: 3704,
+    fuelConsumption: 3.2, purchasePrice: 25000000, leaseCost: 68000, leaseDeposit: 750000,
+    category: 'regional', status: 'available', firstFlight: 2003, productionStatus: 'in-production',
+  },
+  {
+    id: 'erj-190-e2', manufacturer: 'Embraer', model: 'E190-E2', seats: 114, range: 5278,
+    fuelConsumption: 3.5, purchasePrice: 35000000, leaseCost: 95000, leaseDeposit: 1050000,
+    category: 'regional', status: 'available', firstFlight: 2018, productionStatus: 'in-production',
+  },
+  {
+    id: 'a330-900', manufacturer: 'Airbus', model: 'A330-900neo', seats: 310, range: 13334,
+    fuelConsumption: 5.8, purchasePrice: 125000000, leaseCost: 338000, leaseDeposit: 3750000,
+    category: 'wide-body', status: 'available', firstFlight: 2017, productionStatus: 'in-production',
+  },
+  {
+    id: 'b787-10', manufacturer: 'Boeing', model: '787-10 Dreamliner', seats: 336, range: 11910,
+    fuelConsumption: 6.0, purchasePrice: 150000000, leaseCost: 405000, leaseDeposit: 4500000,
+    category: 'wide-body', status: 'available', firstFlight: 2017, productionStatus: 'in-production',
+  },
+  {
+    id: 'a220-300', manufacturer: 'Airbus', model: 'A220-300', seats: 145, range: 6300,
+    fuelConsumption: 3.6, purchasePrice: 40000000, leaseCost: 108000, leaseDeposit: 1200000,
+    category: 'narrow-body', status: 'available', firstFlight: 2015, productionStatus: 'in-production',
+  },
+  {
+    id: 'b777x-9', manufacturer: 'Boeing', model: '777X-9', seats: 426, range: 13500,
+    fuelConsumption: 6.2, purchasePrice: 185000000, leaseCost: 500000, leaseDeposit: 5550000,
+    category: 'wide-body', status: 'available', firstFlight: 2020, productionStatus: 'in-production',
+  },
+];
+
+// ===== Game State =====
 export interface GameState {
+  server: string;
   cash: number;
-  date: {
-    day: number;
-    month: number;
-    year: number;
-  };
+  date: { day: number; month: number; year: number };
   airline: {
     name: string;
     iata: string;
@@ -286,58 +854,74 @@ export interface GameState {
   };
   reputation: number;
   totalPassengers: number;
-  totalCargo?: number; // Total cargo transported in tons
   dailyProfit: number;
   dailyExpenses: number;
-  server?: string;
-  rank?: number; // Current rank in server
-  totalPlayers?: number; // Total players in server
-  timeRemaining?: string; // Time remaining in server (e.g., "4y 8m")
-  savedSeatConfigurations?: SavedConfiguration[];
-  fleet?: any[]; // Array of owned aircraft
-  routes?: Route[]; // Array of active routes
-  staff?: StaffMember[]; // Array of hired staff
-  staffSettings?: {
-    pilots: number;      // Average salary for pilots
-    mechanics: number;   // Average salary for mechanics
-    groundStaff: number; // Average salary for ground staff
-  };
+  savedSeatConfigurations: SeatConfiguration[];
+  fleet: Aircraft[];
+  routes: Route[];
+  hubs?: PlayerHub[];
   fuelPrice?: {
     currentPrice: number;
     previousPrice: number;
     basePrice: number;
     priceChange: number;
-    volatilityLevel: 'low' | 'medium' | 'high';
-    trend: 'rising' | 'falling' | 'stable';
+    volatilityLevel: string;
+    trend: string;
   };
+  fuelReserves?: {
+    currentGallons: number;
+    totalCapacity: number;
+    avgPurchasePrice: number;
+    /** Daily fuel gallons consumed on last advanceDay */
+    dailyFuelGallons?: number;
+    /** Fuel cost charged to cash on last advanceDay (market-bought portion) */
+    dailyFuelCostMarket?: number;
+    /** Fuel cost from reserves on last advanceDay (no cash impact, already pre-paid) */
+    dailyFuelCostReserves?: number;
+    /** Savings vs paying full market price for everything */
+    dailyFuelSavings?: number;
+  };
+  /** History of daily fuel consumption for Dashboard charts */
+  fuelConsumptionHistory?: {
+    day: string;
+    gallons: number;
+    costMarket: number;
+    costReserves: number;
+    savings: number;
+    reserveLevel: number;
+    marketPrice: number;
+  }[];
 }
 
-export interface Server {
-  id: string;
-  name: string;
-  region: string;
-  players: number;
-  maxPlayers: number;
-  ping: number;
-  status: 'online' | 'full' | 'maintenance';
-  startYear: number;
-  speed: string;
-  flag: string;
+// ===== Alliance =====
+export interface AllianceMember {
+  airlineIata: string;
+  airlineName: string;
+  airlineLogo?: string;
+  ownerName?: string;
+  role: 'leader' | 'officer' | 'founder' | 'member';
+  joinedDate: string;
+  contribution: number;
+  routes?: number;
+  fleet?: number;
+  hub?: string;
 }
 
 export interface Alliance {
   id: string;
   name: string;
+  tag: string;
   logo: string;
   color: string;
+  description: string;
   founded: number;
   headquarters: string;
   members: AllianceMember[];
   benefits: {
-    codeshareBonus: number; // %
-    reputationBonus: number; // %
-    fuelDiscount: number; // %
-    maintenanceDiscount: number; // %
+    codeshareBonus: number;
+    reputationBonus: number;
+    fuelDiscount: number;
+    maintenanceDiscount: number;
   };
   requirements: {
     minReputation: number;
@@ -345,620 +929,26 @@ export interface Alliance {
     minRoutes: number;
   };
   type: 'major' | 'regional' | 'custom';
+  creationCost: number;
+  codeshareEnabled?: boolean;
 }
 
-export interface AllianceMember {
-  airlineIata: string;
-  airlineName: string;
-  role: 'founder' | 'member';
-  joinedDate: string;
-  contribution: number; // points
-}
-
-export interface CodeshareAgreement {
-  id: string;
-  fromAirline: string;
-  toAirline: string;
-  routes: string[]; // route IDs
-  revenueShare: number; // %
-  status: 'active' | 'pending' | 'expired';
-  startDate: string;
-  endDate?: string;
-}
-
-// Реальные данные производителей и моделей
-export const aircraftDatabase: Aircraft[] = [
-  {
-    id: 'b737-800',
-    manufacturer: 'Boeing',
-    model: '737-800',
-    seats: 189,
-    range: 5765,
-    fuelConsumption: 4.5,
-    purchasePrice: 89000000,
-    leaseCost: 235000,
-    leaseDeposit: 2870000,
-    category: 'narrow-body',
-    status: 'available'
-  },
-  {
-    id: 'b737-900',
-    manufacturer: 'Boeing',
-    model: '737-900',
-    seats: 220,
-    range: 5925,
-    fuelConsumption: 4.8,
-    purchasePrice: 94000000,
-    leaseCost: 250000,
-    leaseDeposit: 3200000,
-    category: 'narrow-body',
-    status: 'available'
-  },
-  {
-    id: 'b787-9',
-    manufacturer: 'Boeing',
-    model: '787-9',
-    seats: 296,
-    range: 14140,
-    fuelConsumption: 5.2,
-    purchasePrice: 292000000,
-    leaseCost: 760000,
-    leaseDeposit: 8760000,
-    category: 'wide-body',
-    status: 'available'
-  },
-  {
-    id: 'a320neo',
-    manufacturer: 'Airbus',
-    model: 'A320neo',
-    seats: 189,
-    range: 6300,
-    fuelConsumption: 4.2,
-    purchasePrice: 110000000,
-    leaseCost: 280000,
-    leaseDeposit: 3300000,
-    category: 'narrow-body',
-    status: 'available'
-  },
-  {
-    id: 'a321neo',
-    manufacturer: 'Airbus',
-    model: 'A321neo',
-    seats: 240,
-    range: 7400,
-    fuelConsumption: 4.6,
-    purchasePrice: 129000000,
-    leaseCost: 330000,
-    leaseDeposit: 3900000,
-    category: 'narrow-body',
-    status: 'available'
-  },
-  {
-    id: 'a330-900',
-    manufacturer: 'Airbus',
-    model: 'A330-900',
-    seats: 287,
-    range: 13334,
-    fuelConsumption: 5.0,
-    purchasePrice: 296000000,
-    leaseCost: 750000,
-    leaseDeposit: 8900000,
-    category: 'wide-body',
-    status: 'available'
-  },
-  {
-    id: 'a350-900',
-    manufacturer: 'Airbus',
-    model: 'A350-900',
-    seats: 325,
-    range: 15000,
-    fuelConsumption: 5.4,
-    purchasePrice: 317000000,
-    leaseCost: 850000,
-    leaseDeposit: 9510000,
-    category: 'wide-body',
-    status: 'available'
-  },
-  {
-    id: 'b777-300er',
-    manufacturer: 'Boeing',
-    model: '777-300ER',
-    seats: 396,
-    range: 13649,
-    fuelConsumption: 6.8,
-    purchasePrice: 375000000,
-    leaseCost: 990000,
-    leaseDeposit: 11250000,
-    category: 'long-haul',
-    status: 'available'
-  },
-  {
-    id: 'b777-9',
-    manufacturer: 'Boeing',
-    model: '777-9',
-    seats: 426,
-    range: 13940,
-    fuelConsumption: 6.5,
-    purchasePrice: 442000000,
-    leaseCost: 1150000,
-    leaseDeposit: 13260000,
-    category: 'long-haul',
-    status: 'available'
-  },
-  {
-    id: 'a380-800',
-    manufacturer: 'Airbus',
-    model: 'A380-800',
-    seats: 525,
-    range: 14800,
-    fuelConsumption: 9.2,
-    purchasePrice: 445000000,
-    leaseCost: 1200000,
-    leaseDeposit: 13350000,
-    category: 'long-haul',
-    status: 'available'
-  },
-  {
-    id: 'crj900',
-    manufacturer: 'Bombardier',
-    model: 'CRJ900',
-    seats: 90,
-    range: 2956,
-    fuelConsumption: 3.2,
-    purchasePrice: 46000000,
-    leaseCost: 120000,
-    leaseDeposit: 1380000,
-    category: 'regional',
-    status: 'available'
-  },
-  {
-    id: 'e195-e2',
-    manufacturer: 'Embraer',
-    model: 'E195-E2',
-    seats: 146,
-    range: 4815,
-    fuelConsumption: 3.8,
-    purchasePrice: 72000000,
-    leaseCost: 185000,
-    leaseDeposit: 2160000,
-    category: 'regional',
-    status: 'available'
-  },
-  // CARGO AIRCRAFT
-  {
-    id: 'b747-8f',
-    manufacturer: 'Boeing',
-    model: '747-8F',
-    variant: 'FREIGHTER',
-    seats: 0,
-    range: 8130,
-    fuelConsumption: 15.5,
-    purchasePrice: 418000000,
-    leaseCost: 1100000,
-    leaseDeposit: 12500000,
-    category: 'long-haul',
-    status: 'available',
-    aircraftType: 'cargo',
-    cargoCapability: {
-      maxWeight: 140000, // 140 tons
-      maxVolume: 858, // cubic meters
-    },
-  },
-  {
-    id: 'b777f',
-    manufacturer: 'Boeing',
-    model: '777F',
-    variant: 'FREIGHTER',
-    seats: 0,
-    range: 9200,
-    fuelConsumption: 13.2,
-    purchasePrice: 352000000,
-    leaseCost: 920000,
-    leaseDeposit: 10600000,
-    category: 'long-haul',
-    status: 'available',
-    aircraftType: 'cargo',
-    cargoCapability: {
-      maxWeight: 102000, // 102 tons
-      maxVolume: 653,
-    },
-  },
-  {
-    id: 'b767-300f',
-    manufacturer: 'Boeing',
-    model: '767-300F',
-    variant: 'FREIGHTER',
-    seats: 0,
-    range: 6025,
-    fuelConsumption: 9.5,
-    purchasePrice: 220000000,
-    leaseCost: 575000,
-    leaseDeposit: 6600000,
-    category: 'wide-body',
-    status: 'available',
-    aircraftType: 'cargo',
-    cargoCapability: {
-      maxWeight: 52700, // 52.7 tons
-      maxVolume: 438,
-    },
-  },
-  {
-    id: 'a330-200f',
-    manufacturer: 'Airbus',
-    model: 'A330-200F',
-    variant: 'FREIGHTER',
-    seats: 0,
-    range: 7400,
-    fuelConsumption: 10.2,
-    purchasePrice: 241000000,
-    leaseCost: 630000,
-    leaseDeposit: 7230000,
-    category: 'wide-body',
-    status: 'available',
-    aircraftType: 'cargo',
-    cargoCapability: {
-      maxWeight: 70000, // 70 tons
-      maxVolume: 475,
-    },
-  },
-  {
-    id: 'b737-800bcf',
-    manufacturer: 'Boeing',
-    model: '737-800BCF',
-    variant: 'CONVERTED FREIGHTER',
-    seats: 0,
-    range: 3700,
-    fuelConsumption: 5.2,
-    purchasePrice: 35000000,
-    leaseCost: 92000,
-    leaseDeposit: 1050000,
-    category: 'narrow-body',
-    status: 'available',
-    aircraftType: 'cargo',
-    cargoCapability: {
-      maxWeight: 23900, // 23.9 tons
-      maxVolume: 159,
-    },
-  },
-];
-
-// Информация о доступности самолетов по годам (реальные даты первого полета)
-export const aircraftAvailability: Record<string, { firstFlight: number; description: string }> = {
-  'b737-800': { firstFlight: 1997, description: 'Available since 1997' },
-  'b737-900': { firstFlight: 2001, description: 'Available since 2001' },
-  'b787-9': { firstFlight: 2013, description: 'Available since 2013' },
-  'a320neo': { firstFlight: 2014, description: 'Available since 2014' },
-  'a321neo': { firstFlight: 2016, description: 'Available since 2016' },
-  'a330-900': { firstFlight: 2017, description: 'Available since 2017' },
-  'a350-900': { firstFlight: 2013, description: 'Available since 2013' },
-  'b777-300er': { firstFlight: 2003, description: 'Available since 2003' },
-  'b777-9': { firstFlight: 2020, description: 'Available since 2020' },
-  'a380-800': { firstFlight: 2007, description: 'Available since 2007' },
-  'crj900': { firstFlight: 2001, description: 'Available since 2001' },
-  'e195-e2': { firstFlight: 2017, description: 'Available since 2017' },
-  'b747-8f': { firstFlight: 2011, description: 'Available since 2011' },
-  'b777f': { firstFlight: 2010, description: 'Available since 2010' },
-  'b767-300f': { firstFlight: 2009, description: 'Available since 2009' },
-  'a330-200f': { firstFlight: 2001, description: 'Available since 2001' },
-  'b737-800bcf': { firstFlight: 2010, description: 'Available since 2010' },
-};
-
-// Реальные аэропорты мира
-export const airports: Airport[] = [
-  { code: 'JFK', name: 'John F. Kennedy International', city: 'New York', country: 'United States', countryCode: 'US', lat: 40.6413, lng: -73.7781, size: 'hub',
-    terminals: 8, runways: 4, annualPassengers: 60.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'LAX', name: 'Los Angeles International', city: 'Los Angeles', country: 'United States', countryCode: 'US', lat: 33.9416, lng: -118.4085, size: 'hub',
-    terminals: 4, runways: 4, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'LHR', name: 'London Heathrow', city: 'London', country: 'United Kingdom', countryCode: 'GB', lat: 51.4700, lng: -0.4543, size: 'hub',
-    terminals: 8, runways: 4, annualPassengers: 80.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'CDG', name: 'Charles de Gaulle', city: 'Paris', country: 'France', countryCode: 'FR', lat: 49.0097, lng: 2.5479, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 70.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'FRA', name: 'Frankfurt Airport', city: 'Frankfurt', country: 'Germany', countryCode: 'DE', lat: 50.0379, lng: 8.5622, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 60.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'AMS', name: 'Amsterdam Schiphol', city: 'Amsterdam', country: 'Netherlands', countryCode: 'NL', lat: 52.3105, lng: 4.7683, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'DXB', name: 'Dubai International', city: 'Dubai', country: 'United Arab Emirates', countryCode: 'AE', lat: 25.2532, lng: 55.3657, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 70.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'SVO', name: 'Sheremetyevo International', city: 'Moscow', country: 'Russia', countryCode: 'RU', lat: 55.9726, lng: 37.4146, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'DME', name: 'Domodedovo International', city: 'Moscow', country: 'Russia', countryCode: 'RU', lat: 55.4088, lng: 37.9063, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'HND', name: 'Tokyo Haneda', city: 'Tokyo', country: 'Japan', countryCode: 'JP', lat: 35.5494, lng: 139.7798, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'NRT', name: 'Narita International', city: 'Tokyo', country: 'Japan', countryCode: 'JP', lat: 35.7720, lng: 140.3929, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'HKG', name: 'Hong Kong International', city: 'Hong Kong', country: 'Hong Kong', countryCode: 'HK', lat: 22.3080, lng: 113.9185, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'SIN', name: 'Singapore Changi', city: 'Singapore', country: 'Singapore', countryCode: 'SG', lat: 1.3644, lng: 103.9915, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'ICN', name: 'Incheon International', city: 'Seoul', country: 'South Korea', countryCode: 'KR', lat: 37.4602, lng: 126.4407, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'SYD', name: 'Sydney Kingsford Smith', city: 'Sydney', country: 'Australia', countryCode: 'AU', lat: -33.9399, lng: 151.1753, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'ORD', name: "O'Hare International", city: 'Chicago', country: 'United States', countryCode: 'US', lat: 41.9742, lng: -87.9073, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'MIA', name: 'Miami International', city: 'Miami', country: 'United States', countryCode: 'US', lat: 25.7959, lng: -80.2870, size: 'major',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'SFO', name: 'San Francisco International', city: 'San Francisco', country: 'United States', countryCode: 'US', lat: 37.6213, lng: -122.3790, size: 'major',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'MAD', name: 'Adolfo Suárez Madrid–Barajas', city: 'Madrid', country: 'Spain', countryCode: 'ES', lat: 40.4983, lng: -3.5676, size: 'major',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'BCN', name: 'Barcelona-El Prat', city: 'Barcelona', country: 'Spain', countryCode: 'ES', lat: 41.2974, lng: 2.0833, size: 'major',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'FCO', name: 'Leonardo da Vinci–Fiumicino', city: 'Rome', country: 'Italy', countryCode: 'IT', lat: 41.8003, lng: 12.2389, size: 'major',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'IST', name: 'Istanbul Airport', city: 'Istanbul', country: 'Turkey', countryCode: 'TR', lat: 41.2753, lng: 28.7519, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'BKK', name: 'Suvarnabhumi Airport', city: 'Bangkok', country: 'Thailand', countryCode: 'TH', lat: 13.6900, lng: 100.7501, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'PEK', name: 'Beijing Capital International', city: 'Beijing', country: 'China', countryCode: 'CN', lat: 40.0799, lng: 116.6031, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-  { code: 'PVG', name: 'Shanghai Pudong International', city: 'Shanghai', country: 'China', countryCode: 'CN', lat: 31.1443, lng: 121.8083, size: 'hub',
-    terminals: 3, runways: 3, annualPassengers: 50.0,
-    slots: { total: 1000, occupied: 800, playerOwned: 50, available: 150, slotCost: 5000, purchaseCost: 50000 },
-    facilities: { lounge: true, maintenance: true, cargo: true, refueling: true },
-    demandMultiplier: 1.2, competitionLevel: 'high', operatingCost: 5000,
-    restrictions: { curfew: true, noiseRestrictions: true, slotCoordinated: true }
-  },
-];
-
-// Эмодзи флагов стран
-export const countryFlags: Record<string, string> = {
-  'US': '🇺🇸',
-  'GB': '🇬🇧',
-  'FR': '🇫🇷',
-  'DE': '🇩🇪',
-  'NL': '🇳🇱',
-  'AE': '🇦🇪',
-  'RU': '🇷🇺',
-  'JP': '🇯🇵',
-  'HK': '🇭🇰',
-  'SG': '🇸🇬',
-  'KR': '🇰🇷',
-  'AU': '🇦🇺',
-  'ES': '🇪🇸',
-  'IT': '🇮🇹',
-  'TR': '🇹🇷',
-  'TH': '🇹🇭',
-  'CN': '🇨🇳',
-  'BR': '🇧🇷',
-};
-
-// Список доступных серверов
-export const servers: Server[] = [
-  {
-    id: 'us-east-1',
-    name: 'New York',
-    region: 'North America',
-    players: 1247,
-    maxPlayers: 2000,
-    ping: 45,
-    status: 'online',
-    startYear: 2000,
-    speed: '1x',
-    flag: '🇺🇸'
-  },
-  {
-    id: 'eu-west-1',
-    name: 'London',
-    region: 'Europe',
-    players: 1856,
-    maxPlayers: 2000,
-    ping: 32,
-    status: 'online',
-    startYear: 2005,
-    speed: '1x',
-    flag: '🇬🇧'
-  },
-  {
-    id: 'eu-central-1',
-    name: 'Frankfurt',
-    region: 'Europe',
-    players: 1634,
-    maxPlayers: 2000,
-    ping: 28,
-    status: 'online',
-    startYear: 2010,
-    speed: '2x',
-    flag: '🇩🇪'
-  },
-  {
-    id: 'asia-east-1',
-    name: 'Tokyo',
-    region: 'Asia',
-    players: 987,
-    maxPlayers: 1500,
-    ping: 156,
-    status: 'online',
-    startYear: 2015,
-    speed: '1x',
-    flag: '🇯🇵'
-  },
-  {
-    id: 'asia-southeast-1',
-    name: 'Singapore',
-    region: 'Asia',
-    players: 723,
-    maxPlayers: 1500,
-    ping: 189,
-    status: 'online',
-    startYear: 2020,
-    speed: '3x',
-    flag: '🇸🇬'
-  },
-  {
-    id: 'us-west-1',
-    name: 'Los Angeles',
-    region: 'North America',
-    players: 2000,
-    maxPlayers: 2000,
-    ping: 78,
-    status: 'full',
-    startYear: 1990,
-    speed: '1x',
-    flag: '🇺🇸'
-  },
-  {
-    id: 'oceania-1',
-    name: 'Sydney',
-    region: 'Oceania',
-    players: 456,
-    maxPlayers: 1000,
-    ping: 234,
-    status: 'online',
-    startYear: 2018,
-    speed: '2x',
-    flag: '🇦🇺'
-  },
-  {
-    id: 'sa-east-1',
-    name: 'São Paulo',
-    region: 'South America',
-    players: 0,
-    maxPlayers: 1000,
-    ping: 167,
-    status: 'maintenance',
-    startYear: 2012,
-    speed: '1x',
-    flag: '🇧🇷'
-  },
-];
-
-// Данные об альянсах
 export const alliances: Alliance[] = [
   {
     id: 'star-alliance',
     name: 'Star Alliance',
+    tag: 'SA',
     logo: '⭐',
     color: '#FFD700',
+    description: 'The world\'s largest global airline alliance, connecting people and cultures through an extensive network.',
     founded: 1997,
     headquarters: 'Frankfurt, Germany',
     members: [
-      { airlineIata: 'UA', airlineName: 'United Airlines', role: 'founder', joinedDate: '1997-05-14', contribution: 15420 },
-      { airlineIata: 'LH', airlineName: 'Lufthansa', role: 'founder', joinedDate: '1997-05-14', contribution: 14890 },
-      { airlineIata: 'AC', airlineName: 'Air Canada', role: 'member', joinedDate: '1997-05-14', contribution: 12340 },
-      { airlineIata: 'NH', airlineName: 'All Nippon Airways', role: 'member', joinedDate: '1999-10-15', contribution: 11560 },
-      { airlineIata: 'SQ', airlineName: 'Singapore Airlines', role: 'member', joinedDate: '2000-04-01', contribution: 13780 },
+      { airlineIata: 'UA', airlineName: 'United Airlines', ownerName: 'SkyKing_US', role: 'founder', joinedDate: '1997-05-14', contribution: 15420, hub: 'ORD', fleet: 870, routes: 362 },
+      { airlineIata: 'LH', airlineName: 'Lufthansa', ownerName: 'HansFlyer', role: 'founder', joinedDate: '1997-05-14', contribution: 14890, hub: 'FRA', fleet: 710, routes: 308 },
+      { airlineIata: 'AC', airlineName: 'Air Canada', ownerName: 'MapleJet', role: 'member', joinedDate: '1997-05-14', contribution: 12340, hub: 'YYZ', fleet: 400, routes: 210 },
+      { airlineIata: 'NH', airlineName: 'All Nippon Airways', ownerName: 'TokyoWings', role: 'member', joinedDate: '1999-10-15', contribution: 11560, hub: 'NRT', fleet: 320, routes: 185 },
+      { airlineIata: 'SQ', airlineName: 'Singapore Airlines', ownerName: 'LionCityAir', role: 'member', joinedDate: '2000-04-01', contribution: 13780, hub: 'SIN', fleet: 190, routes: 130 },
     ],
     benefits: {
       codeshareBonus: 15,
@@ -972,20 +962,23 @@ export const alliances: Alliance[] = [
       minRoutes: 25,
     },
     type: 'major',
+    creationCost: 5000000,
   },
   {
     id: 'skyteam',
     name: 'SkyTeam',
+    tag: 'ST',
     logo: '🌐',
     color: '#0099CC',
+    description: 'Caring more about you. SkyTeam connects travelers to a worldwide network with smooth transfers.',
     founded: 2000,
     headquarters: 'Amsterdam, Netherlands',
     members: [
-      { airlineIata: 'AF', airlineName: 'Air France', role: 'founder', joinedDate: '2000-06-22', contribution: 14230 },
-      { airlineIata: 'DL', airlineName: 'Delta Air Lines', role: 'founder', joinedDate: '2000-06-22', contribution: 16780 },
-      { airlineIata: 'KL', airlineName: 'KLM', role: 'founder', joinedDate: '2004-09-15', contribution: 12890 },
-      { airlineIata: 'CZ', airlineName: 'China Southern', role: 'member', joinedDate: '2007-11-15', contribution: 11240 },
-      { airlineIata: 'SU', airlineName: 'Aeroflot', role: 'member', joinedDate: '2006-04-14', contribution: 10560 },
+      { airlineIata: 'AF', airlineName: 'Air France', ownerName: 'ParisAvion', role: 'founder', joinedDate: '2000-06-22', contribution: 14230, hub: 'CDG', fleet: 550, routes: 280 },
+      { airlineIata: 'DL', airlineName: 'Delta Air Lines', ownerName: 'DeltaForce99', role: 'founder', joinedDate: '2000-06-22', contribution: 16780, hub: 'ATL', fleet: 880, routes: 325 },
+      { airlineIata: 'KL', airlineName: 'KLM', ownerName: 'DutchPilot', role: 'founder', joinedDate: '2004-09-15', contribution: 12890, hub: 'AMS', fleet: 220, routes: 165 },
+      { airlineIata: 'CZ', airlineName: 'China Southern', ownerName: 'DragonRoute', role: 'member', joinedDate: '2007-11-15', contribution: 11240, hub: 'CAN', fleet: 600, routes: 220 },
+      { airlineIata: 'SU', airlineName: 'Aeroflot', ownerName: 'BearAviation', role: 'member', joinedDate: '2006-04-14', contribution: 10560, hub: 'SVO', fleet: 350, routes: 150 },
     ],
     benefits: {
       codeshareBonus: 14,
@@ -999,20 +992,23 @@ export const alliances: Alliance[] = [
       minRoutes: 20,
     },
     type: 'major',
+    creationCost: 5000000,
   },
   {
     id: 'oneworld',
     name: 'Oneworld',
+    tag: 'OW',
     logo: '🔷',
     color: '#E31C79',
+    description: 'An alliance built around people. Oneworld connects you with the world\'s leading airlines.',
     founded: 1999,
     headquarters: 'New York, USA',
     members: [
-      { airlineIata: 'AA', airlineName: 'American Airlines', role: 'founder', joinedDate: '1999-02-01', contribution: 17890 },
-      { airlineIata: 'BA', airlineName: 'British Airways', role: 'founder', joinedDate: '1999-02-01', contribution: 15670 },
-      { airlineIata: 'QF', airlineName: 'Qantas', role: 'founder', joinedDate: '1999-02-01', contribution: 13450 },
-      { airlineIata: 'JL', airlineName: 'Japan Airlines', role: 'member', joinedDate: '2007-04-01', contribution: 14230 },
-      { airlineIata: 'QR', airlineName: 'Qatar Airways', role: 'member', joinedDate: '2013-10-30', contribution: 16540 },
+      { airlineIata: 'AA', airlineName: 'American Airlines', ownerName: 'EagleFlyer', role: 'founder', joinedDate: '1999-02-01', contribution: 17890, hub: 'DFW', fleet: 950, routes: 350 },
+      { airlineIata: 'BA', airlineName: 'British Airways', ownerName: 'LondonJet', role: 'founder', joinedDate: '1999-02-01', contribution: 15670, hub: 'LHR', fleet: 280, routes: 200 },
+      { airlineIata: 'QF', airlineName: 'Qantas', ownerName: 'OzAviation', role: 'founder', joinedDate: '1999-02-01', contribution: 13450, hub: 'SYD', fleet: 130, routes: 95 },
+      { airlineIata: 'JL', airlineName: 'Japan Airlines', ownerName: 'SakuraWings', role: 'member', joinedDate: '2007-04-01', contribution: 14230, hub: 'NRT', fleet: 230, routes: 165 },
+      { airlineIata: 'QR', airlineName: 'Qatar Airways', ownerName: 'DesertHawk', role: 'member', joinedDate: '2013-10-30', contribution: 16540, hub: 'DOH', fleet: 250, routes: 180 },
     ],
     benefits: {
       codeshareBonus: 16,
@@ -1026,18 +1022,21 @@ export const alliances: Alliance[] = [
       minRoutes: 30,
     },
     type: 'major',
+    creationCost: 5000000,
   },
   {
     id: 'value-alliance',
     name: 'Value Alliance',
+    tag: 'VA',
     logo: '💎',
     color: '#10B981',
+    description: 'Asia-Pacific\'s first LCC alliance, offering affordable connectivity across the region.',
     founded: 2016,
     headquarters: 'Singapore',
     members: [
-      { airlineIata: 'TR', airlineName: 'Scoot', role: 'founder', joinedDate: '2016-05-16', contribution: 6780 },
-      { airlineIata: 'VZ', airlineName: 'Thai Vietjet', role: 'member', joinedDate: '2016-05-16', contribution: 5430 },
-      { airlineIata: 'XT', airlineName: 'Indonesia AirAsia X', role: 'member', joinedDate: '2016-05-16', contribution: 4890 },
+      { airlineIata: 'TR', airlineName: 'Scoot', ownerName: 'ScootMaster', role: 'founder', joinedDate: '2016-05-16', contribution: 6780, hub: 'SIN', fleet: 50, routes: 65 },
+      { airlineIata: 'VZ', airlineName: 'Thai Vietjet', ownerName: 'BangkokBoss', role: 'member', joinedDate: '2016-05-16', contribution: 5430, hub: 'BKK', fleet: 30, routes: 40 },
+      { airlineIata: 'XT', airlineName: 'Indonesia AirAsia X', ownerName: 'IslandHop', role: 'member', joinedDate: '2016-05-16', contribution: 4890, hub: 'CGK', fleet: 25, routes: 30 },
     ],
     benefits: {
       codeshareBonus: 10,
@@ -1051,5 +1050,6 @@ export const alliances: Alliance[] = [
       minRoutes: 10,
     },
     type: 'regional',
+    creationCost: 5000000,
   },
 ];

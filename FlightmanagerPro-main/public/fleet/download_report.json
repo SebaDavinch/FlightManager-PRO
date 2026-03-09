@@ -1,0 +1,162 @@
+[
+  {
+    "model": "Boeing 737-100",
+    "manufacturer": "Boeing",
+    "target_file": "boeing-737-100.jpg",
+    "status": "exists",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": null
+  },
+  {
+    "model": "Ilyushin Il-62",
+    "manufacturer": "Ilyushin",
+    "target_file": "ilyushin-il-62.jpg",
+    "status": "error",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": "HTTP Error 429: Too Many Requests"
+  },
+  {
+    "model": "Boeing 737-200",
+    "manufacturer": "Boeing",
+    "target_file": "boeing-737-200.jpg",
+    "status": "exists",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": null
+  },
+  {
+    "model": "Hawker Siddeley Trident 2E",
+    "manufacturer": "Hawker Siddeley",
+    "target_file": "hawker-siddeley-trident-2e.jpg",
+    "status": "error",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": "HTTP Error 401: Unauthorized"
+  },
+  {
+    "model": "Boeing 747-100",
+    "manufacturer": "Boeing",
+    "target_file": "boeing-747-100.jpg",
+    "status": "exists",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": null
+  },
+  {
+    "model": "Fokker F28-4000",
+    "manufacturer": "Fokker",
+    "target_file": "fokker-f28-4000.jpg",
+    "status": "error",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": "HTTP Error 429: Too Many Requests"
+  },
+  {
+    "model": "Boeing 747-200",
+    "manufacturer": "Boeing",
+    "target_file": "boeing-747-200.jpg",
+    "status": "exists",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": null
+  },
+  {
+    "model": "McDonnell Douglas DC-10-10",
+    "manufacturer": "McDonnell Douglas",
+    "target_file": "mcdonnell-douglas-dc-10-10.jpg",
+    "status": "exists",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": null
+  },
+  {
+    "model": "Airbus A300B4",
+    "manufacturer": "Airbus",
+    "target_file": "airbus-a300b4.jpg",
+    "status": "exists",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": null
+  },
+  {
+    "model": "McDonnell Douglas DC-10-30",
+    "manufacturer": "McDonnell Douglas",
+    "target_file": "mcdonnell-douglas-dc-10-30.jpg",
+    "status": "exists",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": null
+  },
+  {
+    "model": "Tupolev Tu-154M",
+    "manufacturer": "Tupolev",
+    "target_file": "tupolev-tu-154m.jpg",
+    "status": "error",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": "HTTP Error 401: Unauthorized"
+  },
+  {
+    "model": "McDonnell Douglas DC-9-50",
+    "manufacturer": "McDonnell Douglas",
+    "target_file": "mcdonnell-douglas-dc-9-50.jpg",
+    "status": "error",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": "HTTP Error 429: Too Many Requests"
+  },
+  {
+    "model": "Aérospatiale/BAC Concorde",
+    "manufacturer": "Aérospatiale/BAC",
+    "target_file": "a-rospatiale-bac-concorde.jpg",
+    "status": "error",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": "HTTP Error 401: Unauthorized"
+  },
+  {
+    "model": "Lockheed L-1011-500",
+    "manufacturer": "Lockheed",
+    "target_file": "lockheed-l-1011-500.jpg",
+    "status": "error",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": "HTTP Error 429: Too Many Requests"
+  },
+  {
+    "model": "McDonnell Douglas MD-82",
+    "manufacturer": "McDonnell Douglas",
+    "target_file": "mcdonnell-douglas-md-82.jpg",
+    "status": "error",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": "HTTP Error 429: Too Many Requests"
+  },
+  {
+    "model": "McDonnell Douglas MD-81",
+    "manufacturer": "McDonnell Douglas",
+    "target_file": "mcdonnell-douglas-md-81.jpg",
+    "status": "error",
+    "source_page": null,
+    "source_image": null,
+    "license": null,
+    "note": "HTTP Error 401: Unauthorized"
+  }
+]

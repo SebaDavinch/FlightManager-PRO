@@ -1,35 +1,61 @@
-import { useTranslation } from "../hooks/useTranslation";
-import { useGame } from "../contexts/GameContext";
+import { useMemo, useState } from "react";
 import { Card } from "../components/ui/card";
-import { TrendingUp, TrendingDown, Users, Plane, DollarSign, MapPin, Globe, ArrowRight, Package } from "lucide-react";
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { useGame } from "../contexts/GameContext";
+import { useLanguage } from "../contexts/LanguageContext";
+import { t } from "../locales/translations";
+import { TrendingUp, TrendingDown, DollarSign, Plane, MapPin, Users, BarChart3, Building2 } from "lucide-react";
+import { ResponsiveContainer, CartesianGrid, XAxis, YAxis, Tooltip, LineChart, Line, ReferenceLine } from "recharts";
 import { RouteNetworkMap } from "../components/RouteNetworkMap";
 import { RouteDisplay } from "../components/RouteDisplay";
-import { HistoricalEventsPanel } from "../components/HistoricalEventsPanel";
-import { WeatherDashboard } from "../components/WeatherPanel";
-import { WeatherImpactPanel } from "../components/WeatherImpactPanel";
-import { EndGameModal } from "../components/EndGameModal";
-import { NewsWidget } from "../components/NewsWidget";
-import { useState, useEffect } from "react";
-import { Link } from "react-router";
-import { processWeatherImpactForTurn } from "../utils/weatherImpactSystem";
-import { Button } from "../components/ui/button";
-import { useGame } from "../contexts/GameContext";
 
+// Dashboard page component
 export default function Dashboard() {
-  const { t } = useTranslation();
-  const { gameState, currentUser } = useGame();
+  const { language } = useLanguage();
+  const { gameState } = useGame();
   const [routeTab, setRouteTab] = useState<'profitable' | 'loss'>('profitable');
   const [aircraftTab, setAircraftTab] = useState<'profitable' | 'loss'>('profitable');
-  const [showEndGameModal, setShowEndGameModal] = useState(false);
+  const [chartTab, setChartTab] = useState<'revenue' | 'passengers' | 'valuation'>('revenue');
 
-  const earningsData = [
-    { day: 'Day 1', earnings: 450000, expenses: 390000 },
-    { day: 'Day 2', earnings: 480000, expenses: 395000 },
-    { day: 'Day 3', earnings: 520000, expenses: 400000 },
-    { day: 'Day 4', earnings: 540000, expenses: 405000 },
-    { day: 'Day 5', earnings: 560000, expenses: 410000 },
-    { day: 'Day 6', earnings: 575600, expenses: 389683 },
+  const earningsData = useMemo(() => {
+    const history = gameState.fuelConsumptionHistory || [];
+    const recent = history.slice(-6);
+    if (!recent.length) {
+      return [
+        { day: 'Day 1', earnings: -120000, expenses: 390000 },
+        { day: 'Day 2', earnings: -45000, expenses: 395000 },
+        { day: 'Day 3', earnings: 80000, expenses: 400000 },
+        { day: 'Day 4', earnings: 210000, expenses: 405000 },
+        { day: 'Day 5', earnings: 560000, expenses: 410000 },
+        { day: 'Day 6', earnings: 575600, expenses: 389683 },
+      ];
+    }
+
+    return recent.map((entry, index) => {
+      const label = entry.day || `Day ${index + 1}`;
+      const marketFuelCost = entry.costMarket || 0;
+      const reserveFuelCost = entry.costReserves || 0;
+      const expenses = Math.round(gameState.dailyExpenses + marketFuelCost + reserveFuelCost);
+      const earnings = Math.round(gameState.dailyProfit - marketFuelCost);
+      return { day: label, earnings, expenses };
+    });
+  }, [gameState.dailyExpenses, gameState.dailyProfit, gameState.fuelConsumptionHistory]);
+
+  const passengerData = [
+    { day: 'Day 1', passengers: 1240 },
+    { day: 'Day 2', passengers: 1385 },
+    { day: 'Day 3', passengers: 1520 },
+    { day: 'Day 4', passengers: 1610 },
+    { day: 'Day 5', passengers: 1745 },
+    { day: 'Day 6', passengers: 1890 },
+  ];
+
+  const valuationData = [
+    { day: 'Day 1', value: -2400000 },
+    { day: 'Day 2', value: -1800000 },
+    { day: 'Day 3', value: -500000 },
+    { day: 'Day 4', value: 1200000 },
+    { day: 'Day 5', value: 4600000 },
+    { day: 'Day 6', value: 8900000 },
   ];
 
   const routes = [
@@ -63,78 +89,22 @@ export default function Dashboard() {
     { model: 'Airbus A340', registration: 'N77889', profit: -2100, flights: 4 },
   ];
 
-  const netProfit = gameState.dailyProfit - gameState.dailyExpenses;
+  const dailyFuelMarketCost = gameState.fuelReserves?.dailyFuelCostMarket || 0;
+  const netProfit = gameState.dailyProfit - gameState.dailyExpenses - dailyFuelMarketCost;
 
-  // Генерация погодных данных
-  const [weatherImpact, setWeatherImpact] = useState(() => {
-    return processWeatherImpactForTurn(
-      0,
-      gameState.date,
-      [
-        { id: 'route-1', origin: 'JFK', destination: 'LAX' },
-        { id: 'route-2', origin: 'JFK', destination: 'LHR' },
-        { id: 'route-3', origin: 'JFK', destination: 'CDG' },
-        { id: 'route-4', origin: 'JFK', destination: 'MIA' },
-        { id: 'route-5', origin: 'JFK', destination: 'ORD' },
-        { id: 'route-6', origin: 'JFK', destination: 'SFO' },
-        { id: 'route-7', origin: 'JFK', destination: 'DXB' },
-        { id: 'route-8', origin: 'JFK', destination: 'FRA' },
-      ]
-    );
-  });
-
-  useEffect(() => {
-    const newImpact = processWeatherImpactForTurn(
-      0,
-      gameState.date,
-      [
-        { id: 'route-1', origin: 'JFK', destination: 'LAX' },
-        { id: 'route-2', origin: 'JFK', destination: 'LHR' },
-        { id: 'route-3', origin: 'JFK', destination: 'CDG' },
-        { id: 'route-4', origin: 'JFK', destination: 'MIA' },
-        { id: 'route-5', origin: 'JFK', destination: 'ORD' },
-        { id: 'route-6', origin: 'JFK', destination: 'SFO' },
-        { id: 'route-7', origin: 'JFK', destination: 'DXB' },
-        { id: 'route-8', origin: 'JFK', destination: 'FRA' },
-      ]
-    );
-    setWeatherImpact(newImpact);
-  }, [gameState.date.day, gameState.date.month, gameState.date.year]);
-
-  const [dashboardData, setDashboardData] = useState<any | null>(null);
-  useEffect(() => {
-    if (!currentUser?.email) return;
-    (async () => {
-      try {
-        const res = await fetch(`/api/dashboard?email=${encodeURIComponent(currentUser.email)}`);
-        if (res.ok) {
-          const json = await res.json();
-          setDashboardData(json);
-        }
-      } catch (err) {
-        console.error('Failed to load dashboard', err);
-      }
-    })();
-  }, [currentUser]);
+  // Get fleet and route counts from game state
+  const fleetCount = (gameState.fleet || []).length;
+  const activeFleet = (gameState.fleet || []).filter((a: any) => a.status === 'active' || !a.status).length;
+  const activeRoutes = (gameState.routes || []).length;
 
   return (
     <div className="space-y-3 md:space-y-4">
-      {/* Test Button for End Game Modal */}
-      <div className="flex justify-end">
-        <Button
-          onClick={() => setShowEndGameModal(true)}
-          className="bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600"
-        >
-          🏆 Test End Game Screen
-        </Button>
-      </div>
-
       {/* Compact Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
         <Card className="bg-[#0f1420] border-[#1a1f2e] p-3 md:p-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[10px] md:text-xs text-gray-400">{t('dashboard.stats.dailyProfit')}</p>
+              <p className="text-[10px] md:text-xs text-gray-400">{t('dashboard.stats.dailyProfit', language)}</p>
               <p className="text-lg md:text-xl font-bold text-green-500 mt-1">
                 +${(gameState.dailyProfit).toLocaleString()}
               </p>
@@ -148,7 +118,7 @@ export default function Dashboard() {
         <Card className="bg-[#0f1420] border-[#1a1f2e] p-3 md:p-4">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[10px] md:text-xs text-gray-400">{t('dashboard.stats.totalRevenue')}</p>
+              <p className="text-[10px] md:text-xs text-gray-400">Daily Expenses</p>
               <p className="text-lg md:text-xl font-bold text-red-500 mt-1">
                 -${(gameState.dailyExpenses).toLocaleString()}
               </p>
@@ -162,7 +132,7 @@ export default function Dashboard() {
         <Card className="bg-[#0f1420] border-[#1a1f2e] p-3 md:p-4 sm:col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[10px] md:text-xs text-gray-400">{t('dashboard.charts.profitMargin')}</p>
+              <p className="text-[10px] md:text-xs text-gray-400">{t('dashboard.charts.profitMargin', language)}</p>
               <p className={`text-lg md:text-xl font-bold mt-1 ${netProfit >= 0 ? 'text-green-500' : 'text-red-500'}`}>
                 {netProfit >= 0 ? '+' : ''}${netProfit.toLocaleString()}
               </p>
@@ -174,56 +144,171 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      {/* News Widget - вариант 1: блок на Dashboard */}
-      <NewsWidget />
-
       {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 md:gap-4">
-        {/* Daily Performance Chart */}
+        {/* Performance Trend Chart */}
         <Card className="bg-[#0f1420] border-[#1a1f2e] p-4">
-          <h3 className="text-sm font-bold text-white mb-4">{t('dashboard.charts.passengerTrend')}</h3>
-          <ResponsiveContainer width="100%" height={200}>
-            <AreaChart data={earningsData}>
-              <defs>
-                <linearGradient id="colorEarnings" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                </linearGradient>
-                <linearGradient id="colorExpenses" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#ef4444" stopOpacity={0.3}/>
-                  <stop offset="95%" stopColor="#ef4444" stopOpacity={0}/>
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1a1f2e" />
-              <XAxis dataKey="day" stroke="#6b7280" style={{ fontSize: '10px' }} />
-              <YAxis stroke="#6b7280" style={{ fontSize: '10px' }} />
-              <Tooltip 
-                contentStyle={{ 
-                  backgroundColor: '#0f1420', 
-                  border: '1px solid #1a1f2e',
-                  borderRadius: '8px',
-                  fontSize: '12px'
-                }}
-              />
-              <Area 
-                type="monotone" 
-                dataKey="earnings" 
-                stroke="#10b981" 
-                fillOpacity={1} 
-                fill="url(#colorEarnings)" 
-              />
-              <Area 
-                type="monotone" 
-                dataKey="expenses" 
-                stroke="#ef4444" 
-                fillOpacity={1} 
-                fill="url(#colorExpenses)" 
-              />
-            </AreaChart>
-          </ResponsiveContainer>
+          {/* Chart Tabs */}
+          <div className="flex items-center gap-1 mb-4">
+            <button
+              onClick={() => setChartTab('revenue')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                chartTab === 'revenue'
+                  ? 'bg-green-500/20 text-green-400 border border-green-500/40'
+                  : 'text-gray-400 hover:text-gray-300 hover:bg-[#1a1f2e]'
+              }`}
+            >
+              <DollarSign className="w-3 h-3" />
+              Profit & Expenses
+            </button>
+            <button
+              onClick={() => setChartTab('passengers')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                chartTab === 'passengers'
+                  ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
+                  : 'text-gray-400 hover:text-gray-300 hover:bg-[#1a1f2e]'
+              }`}
+            >
+              <Users className="w-3 h-3" />
+              Passenger Traffic
+            </button>
+            <button
+              onClick={() => setChartTab('valuation')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                chartTab === 'valuation'
+                  ? 'bg-purple-500/20 text-purple-400 border border-purple-500/40'
+                  : 'text-gray-400 hover:text-gray-300 hover:bg-[#1a1f2e]'
+              }`}
+            >
+              <Building2 className="w-3 h-3" />
+              Company Value
+            </button>
+          </div>
+
+          {/* Profit & Expenses Chart */}
+          {chartTab === 'revenue' && (
+            <>
+              <ResponsiveContainer width="100%" height={200}>
+                <LineChart data={earningsData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1a1f2e" />
+                  <XAxis dataKey="day" stroke="#6b7280" style={{ fontSize: '10px' }} />
+                  <YAxis stroke="#6b7280" style={{ fontSize: '10px' }} />
+                  <ReferenceLine y={0} stroke="#374151" strokeDasharray="3 3" />
+                  <Tooltip 
+                    contentStyle={{ 
+                      backgroundColor: '#0f1420', 
+                      border: '1px solid #1a1f2e',
+                      borderRadius: '8px',
+                      fontSize: '12px'
+                    }}
+                    formatter={(value: number, name: string) => ['$' + value.toLocaleString(), name]}
+                  />
+                  <Line 
+                    type="monotone" 
+                    dataKey="earnings" 
+                    stroke="#10b981" 
+                    strokeWidth={2}
+                    dot={false}
+                    name="Profit"
+                  />
+                  <Line 
+                    type="monotone" 
+                    dataKey="expenses" 
+                    stroke="#ef4444" 
+                    strokeWidth={2}
+                    dot={false}
+                    name="Expenses"
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+              <div className="flex items-center gap-4 mt-3">
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2.5 h-2.5 rounded-full bg-green-500" />
+                  <span className="text-[10px] text-gray-400">Profit</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2.5 h-2.5 rounded-full bg-red-500" />
+                  <span className="text-[10px] text-gray-400">Expenses</span>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Passenger Traffic Chart */}
+          {chartTab === 'passengers' && (
+            <>
+              <ResponsiveContainer width="100%" height={200}>
+                <LineChart data={passengerData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1a1f2e" />
+                  <XAxis dataKey="day" stroke="#6b7280" style={{ fontSize: '10px' }} />
+                  <YAxis stroke="#6b7280" style={{ fontSize: '10px' }} />
+                  <Tooltip 
+                    contentStyle={{ 
+                      backgroundColor: '#0f1420', 
+                      border: '1px solid #1a1f2e',
+                      borderRadius: '8px',
+                      fontSize: '12px'
+                    }}
+                    formatter={(value: number, name: string) => [value.toLocaleString() + ' pax', name]}
+                  />
+                  <Line 
+                    type="monotone" 
+                    dataKey="passengers" 
+                    stroke="#06b6d4" 
+                    strokeWidth={2}
+                    dot={false}
+                    name="Passengers"
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+              <div className="flex items-center gap-4 mt-3">
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2.5 h-2.5 rounded-full bg-cyan-500" />
+                  <span className="text-[10px] text-gray-400">Passengers transported</span>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Company Valuation Chart */}
+          {chartTab === 'valuation' && (
+            <>
+              <ResponsiveContainer width="100%" height={200}>
+                <LineChart data={valuationData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1a1f2e" />
+                  <XAxis dataKey="day" stroke="#6b7280" style={{ fontSize: '10px' }} />
+                  <YAxis stroke="#6b7280" style={{ fontSize: '10px' }} tickFormatter={(v) => `$${(v / 1000000).toFixed(0)}M`} />
+                  <ReferenceLine y={0} stroke="#374151" strokeDasharray="3 3" />
+                  <Tooltip 
+                    contentStyle={{ 
+                      backgroundColor: '#0f1420', 
+                      border: '1px solid #1a1f2e',
+                      borderRadius: '8px',
+                      fontSize: '12px'
+                    }}
+                    formatter={(value: number, name: string) => ['$' + (value / 1000000).toFixed(2) + 'M', name]}
+                  />
+                  <Line 
+                    type="monotone" 
+                    dataKey="value" 
+                    stroke="#a855f7" 
+                    strokeWidth={2}
+                    dot={false}
+                    name="Total Value"
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+              <div className="flex items-center gap-4 mt-3">
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2.5 h-2.5 rounded-full bg-purple-500" />
+                  <span className="text-[10px] text-gray-400">Total Value</span>
+                </div>
+              </div>
+            </>
+          )}
         </Card>
 
-        {/* Fleet & Routes */}
+        {/* Operations */}
         <Card className="bg-[#0f1420] border-[#1a1f2e] p-4">
           <h3 className="text-sm font-bold text-white mb-4">Operations</h3>
           <div className="space-y-3">
@@ -234,11 +319,11 @@ export default function Dashboard() {
                 </div>
                 <div>
                   <div className="text-xs text-gray-400">Aircraft</div>
-                  <div className="text-sm font-bold text-white">6 Total</div>
+                  <div className="text-sm font-bold text-white">{fleetCount} Total</div>
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-xs text-green-400">4 Active</div>
+                <div className="text-xs text-green-400">{activeFleet} Active</div>
               </div>
             </div>
 
@@ -249,11 +334,11 @@ export default function Dashboard() {
                 </div>
                 <div>
                   <div className="text-xs text-gray-400">Routes</div>
-                  <div className="text-sm font-bold text-white">8 Active</div>
+                  <div className="text-sm font-bold text-white">{activeRoutes} Active</div>
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-xs text-cyan-400">{gameState.airline.hubAirport || 'JFK'}</div>
+                <div className="text-xs text-cyan-400">{gameState.airline.hubAirport || 'IMO'}</div>
               </div>
             </div>
 
@@ -271,221 +356,154 @@ export default function Dashboard() {
                 <div className="text-xs text-gray-400">{gameState.reputation}% Rep</div>
               </div>
             </div>
-            
-            {/* Cargo Transported */}
-            <div className="flex items-center justify-between p-3 bg-[#1a1f2e] rounded-lg">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 bg-orange-500/10 rounded-lg flex items-center justify-center">
-                  <Package className="w-4 h-4 text-orange-400" />
-                </div>
-                <div>
-                  <div className="text-xs text-gray-400">Cargo Transported</div>
-                  <div className="text-sm font-bold text-white">{(gameState.totalCargo || 0).toLocaleString()} tons</div>
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-xs text-green-400">+{((gameState.totalCargo || 0) * 0.03).toFixed(1)}% Growth</div>
-              </div>
-            </div>
           </div>
         </Card>
       </div>
 
-      {/* Route Map - Compact */}
+      {/* Route Map */}
       <Card className="bg-[#0f1420] border-[#1a1f2e] p-4">
         <RouteNetworkMap routes={routes} hubAirport={gameState.airline.hubAirport || 'JFK'} />
       </Card>
 
-      {/* Top Routes & Aircraft */}
-      <Card className="bg-[#0f1420] border-[#1a1f2e] p-3 md:p-4">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-sm font-bold text-white">{t('dashboard.sections.topRoutes')}</h3>
-          <div className="flex gap-2">
-            <button
-              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-                routeTab === 'profitable' 
-                  ? 'bg-green-500/20 text-green-400 border border-green-500/50' 
-                  : 'text-gray-400 hover:text-gray-300'
-              }`}
-              onClick={() => setRouteTab('profitable')}
-            >
-              {t('dashboard.sections.profitable')}
-            </button>
-            <button
-              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-                routeTab === 'loss' 
-                  ? 'bg-red-500/20 text-red-400 border border-red-500/50' 
-                  : 'text-gray-400 hover:text-gray-300'
-              }`}
-              onClick={() => setRouteTab('loss')}
-            >
-              {t('dashboard.sections.loss')}
-            </button>
+      {/* Top Routes & Top Aircraft — side by side */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 md:gap-4">
+        {/* Top Routes */}
+        <Card className="bg-[#0f1420] border-[#1a1f2e] p-3 md:p-4">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-bold text-white">{t('dashboard.sections.topRoutes', language)}</h3>
+            <div className="flex gap-2">
+              <button
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  routeTab === 'profitable' 
+                    ? 'bg-green-500/20 text-green-400 border border-green-500/50' 
+                    : 'text-gray-400 hover:text-gray-300'
+                }`}
+                onClick={() => setRouteTab('profitable')}
+              >
+                {t('dashboard.sections.profitable', language)}
+              </button>
+              <button
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  routeTab === 'loss' 
+                    ? 'bg-red-500/20 text-red-400 border border-red-500/50' 
+                    : 'text-gray-400 hover:text-gray-300'
+                }`}
+                onClick={() => setRouteTab('loss')}
+              >
+                {t('dashboard.sections.loss', language)}
+              </button>
+            </div>
           </div>
-        </div>
-        <div className="space-y-2">
-          {routeTab === 'profitable' ? (
-            topProfitableRoutes.map((route, index) => (
-              <div 
-                key={route.from + route.to} 
-                className="flex items-center gap-3 p-3 bg-[#1a1f2e] rounded-lg border border-[#2a2f3e] hover:border-cyan-500/30 transition-all"
-              >
-                <div className="flex items-center gap-3 flex-1">
-                  <div className="text-lg font-bold text-gray-500">#{index + 1}</div>
-                  <RouteDisplay origin={route.from} destination={route.to} className="flex-1" />
+          <div className="space-y-2">
+            {routeTab === 'profitable' ? (
+              topProfitableRoutes.length > 0 ? (
+                topProfitableRoutes.map((route, index) => (
+                  <div 
+                    key={route.from + route.to} 
+                    className="flex items-center gap-3 p-3 bg-[#1a1f2e] rounded-lg border border-[#2a2f3e] hover:border-cyan-500/30 transition-all"
+                  >
+                    <div className="flex items-center gap-3 flex-1">
+                      <div className="text-lg font-bold text-gray-500">#{index + 1}</div>
+                      <RouteDisplay origin={route.from} destination={route.to} className="flex-1" />
+                    </div>
+                    <div className="text-sm font-bold text-green-400">
+                      +${route.profit.toLocaleString()}
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="p-4 text-sm text-gray-500 bg-[#1a1f2e] rounded-lg">
+                  No profitable routes yet.
                 </div>
-                <div className="text-sm font-bold text-green-400">
-                  +${route.profit.toLocaleString()}
+              )
+            ) : (
+              topLossRoutes.length > 0 ? (
+                topLossRoutes.map((route, index) => (
+                  <div 
+                    key={route.from + route.to} 
+                    className="flex items-center gap-3 p-3 bg-[#1a1f2e] rounded-lg border border-[#2a2f3e] hover:border-red-500/30 transition-all"
+                  >
+                    <div className="flex items-center gap-3 flex-1">
+                      <div className="text-lg font-bold text-gray-500">#{index + 1}</div>
+                      <RouteDisplay origin={route.from} destination={route.to} className="flex-1" />
+                    </div>
+                    <div className="text-sm font-bold text-red-400">
+                      ${route.profit.toLocaleString()}
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="p-4 text-sm text-gray-500 bg-[#1a1f2e] rounded-lg">
+                  No loss-making routes.
                 </div>
-              </div>
-            ))
-          ) : (
-            topLossRoutes.map((route, index) => (
-              <div 
-                key={route.from + route.to} 
-                className="flex items-center gap-3 p-3 bg-[#1a1f2e] rounded-lg border border-[#2a2f3e] hover:border-red-500/30 transition-all"
-              >
-                <div className="flex items-center gap-3 flex-1">
-                  <div className="text-lg font-bold text-gray-500">#{index + 1}</div>
-                  <RouteDisplay origin={route.from} destination={route.to} className="flex-1" />
-                </div>
-                <div className="text-sm font-bold text-red-400">
-                  ${route.profit.toLocaleString()}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </Card>
-
-      {/* Top Aircraft */}
-      <Card className="bg-[#0f1420] border-[#1a1f2e] p-4">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-sm font-bold text-white">{t('dashboard.sections.topAircraft')}</h3>
-          <div className="flex gap-2">
-            <button
-              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-                aircraftTab === 'profitable' 
-                  ? 'bg-green-500/20 text-green-400 border border-green-500/50' 
-                  : 'text-gray-400 hover:text-gray-300'
-              }`}
-              onClick={() => setAircraftTab('profitable')}
-            >
-              {t('dashboard.sections.profitable')}
-            </button>
-            <button
-              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-                aircraftTab === 'loss' 
-                  ? 'bg-red-500/20 text-red-400 border border-red-500/50' 
-                  : 'text-gray-400 hover:text-gray-300'
-              }`}
-              onClick={() => setAircraftTab('loss')}
-            >
-              {t('dashboard.sections.loss')}
-            </button>
+              )
+            )}
           </div>
-        </div>
-        <div className="space-y-2">
-          {aircraftTab === 'profitable' ? (
-            topProfitableAircraft.map((aircraft, index) => (
-              <div 
-                key={aircraft.registration} 
-                className="flex items-center gap-3 p-3 bg-[#1a1f2e] rounded-lg border border-[#2a2f3e] hover:border-cyan-500/30 transition-all"
+        </Card>
+
+        {/* Top Aircraft */}
+        <Card className="bg-[#0f1420] border-[#1a1f2e] p-3 md:p-4">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-bold text-white">{t('dashboard.sections.topAircraft', language)}</h3>
+            <div className="flex gap-2">
+              <button
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  aircraftTab === 'profitable' 
+                    ? 'bg-green-500/20 text-green-400 border border-green-500/50' 
+                    : 'text-gray-400 hover:text-gray-300'
+                }`}
+                onClick={() => setAircraftTab('profitable')}
               >
-                <div className="flex items-center gap-3 flex-1">
-                  <div className="text-lg font-bold text-gray-500">#{index + 1}</div>
-                  <div className="w-8 h-8 bg-blue-500/10 rounded-lg flex items-center justify-center flex-shrink-0">
-                    <Plane className="w-4 h-4 text-blue-400" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="text-sm font-bold text-white">{aircraft.model}</div>
-                    <div className="text-xs text-gray-400">{aircraft.registration} • {aircraft.flights} {t('dashboard.sections.flights')}</div>
-                  </div>
-                </div>
-                <div className="text-sm font-bold text-green-400">
-                  +${aircraft.profit.toLocaleString()}
-                </div>
-              </div>
-            ))
-          ) : (
-            topLossAircraft.map((aircraft, index) => (
-              <div 
-                key={aircraft.registration} 
-                className="flex items-center gap-3 p-3 bg-[#1a1f2e] rounded-lg border border-[#2a2f3e] hover:border-red-500/30 transition-all"
+                {t('dashboard.sections.profitable', language)}
+              </button>
+              <button
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  aircraftTab === 'loss' 
+                    ? 'bg-red-500/20 text-red-400 border border-red-500/50' 
+                    : 'text-gray-400 hover:text-gray-300'
+                }`}
+                onClick={() => setAircraftTab('loss')}
               >
-                <div className="flex items-center gap-3 flex-1">
-                  <div className="text-lg font-bold text-gray-500">#{index + 1}</div>
-                  <div className="w-8 h-8 bg-blue-500/10 rounded-lg flex items-center justify-center flex-shrink-0">
-                    <Plane className="w-4 h-4 text-blue-400" />
+                {t('dashboard.sections.loss', language)}
+              </button>
+            </div>
+          </div>
+          <div className="space-y-2">
+            {aircraftTab === 'profitable' ? (
+              gameState.fleet && gameState.fleet.length > 0 ? (
+                gameState.fleet.slice(0, 5).map((aircraft: any, index: number) => (
+                  <div 
+                    key={aircraft.registration || aircraft.id || index} 
+                    className="flex items-center gap-3 p-3 bg-[#1a1f2e] rounded-lg border border-[#2a2f3e] hover:border-cyan-500/30 transition-all"
+                  >
+                    <div className="flex items-center gap-3 flex-1">
+                      <div className="text-lg font-bold text-gray-500">#{index + 1}</div>
+                      <div className="w-8 h-8 bg-blue-500/10 rounded-lg flex items-center justify-center flex-shrink-0">
+                        <Plane className="w-4 h-4 text-blue-400" />
+                      </div>
+                      <div className="flex-1">
+                        <div className="text-sm font-bold text-white">{aircraft.model || aircraft.type}</div>
+                        <div className="text-xs text-gray-400">{aircraft.registration} • {aircraft.flights || 0} {t('dashboard.sections.flights', language)}</div>
+                      </div>
+                    </div>
+                    <div className="text-sm font-bold text-green-400">
+                      +${(aircraft.totalProfit || aircraft.profit || 0).toLocaleString()}
+                    </div>
                   </div>
-                  <div className="flex-1">
-                    <div className="text-sm font-bold text-white">{aircraft.model}</div>
-                    <div className="text-xs text-gray-400">{aircraft.registration} • {aircraft.flights} {t('dashboard.sections.flights')}</div>
-                  </div>
+                ))
+              ) : (
+                <div className="p-4 text-sm text-gray-500 bg-[#1a1f2e] rounded-lg">
+                  No aircraft in fleet yet.
                 </div>
-                <div className="text-sm font-bold text-red-400">
-                  ${aircraft.profit.toLocaleString()}
-                </div>
+              )
+            ) : (
+              <div className="p-4 text-sm text-gray-500 bg-[#1a1f2e] rounded-lg">
+                No loss-making aircraft.
               </div>
-            ))
-          )}
-        </div>
-      </Card>
-
-      {/* Historical Events Panel */}
-      <HistoricalEventsPanel gameDate={gameState.date} />
-
-      {/* Weather Dashboard */}
-      <WeatherDashboard gameDate={gameState.date} />
-
-      {/* Weather Impact Panel */}
-      <WeatherImpactPanel impactReport={weatherImpact} />
-
-      {/* End Game Modal */}
-      <EndGameModal
-        isOpen={showEndGameModal}
-        onClose={() => setShowEndGameModal(false)}
-        stats={{
-          airlineName: gameState.airline?.name || 'Unnamed Airline',
-          airlineICAO: gameState.airline?.icao || 'XXXX',
-          airlineIATA: gameState.airline?.iata || 'XX',
-          playerName: gameState.airline?.ceoName || 'CEO',
-          rank: 2,
-          totalPlayers: 1247,
-          
-          // Financial Stats
-          totalMoney: gameState.money || 0,
-          totalRevenue: (gameState.totalProfit || 0) * 2.5,
-          totalProfit: gameState.totalProfit || 0,
-          netWorth: (gameState.money || 0) + ((gameState.totalProfit || 0) * 1.5),
-          
-          // Operations Stats
-          totalPassengers: gameState.totalPassengers || 0,
-          totalFlights: Math.floor((gameState.totalPassengers || 0) / 150),
-          fleetSize: 18,
-          totalRoutes: 24,
-          
-          // Performance Stats
-          averageLoadFactor: 82,
-          customerSatisfaction: gameState.reputation || 75,
-          totalAirports: 42,
-          
-          // Achievements
-          achievements: [
-            { id: '1', name: 'First Million', icon: '💰', rarity: 'rare' as const },
-            { id: '2', name: 'Fleet Master', icon: '✈️', rarity: 'epic' as const },
-            { id: '3', name: 'Route King', icon: '🌍', rarity: 'legendary' as const },
-            { id: '4', name: 'Perfect Score', icon: '⭐', rarity: 'epic' as const },
-            { id: '5', name: 'Safety First', icon: '🛡️', rarity: 'rare' as const },
-            { id: '6', name: 'Global Expansion', icon: '🌐', rarity: 'legendary' as const },
-          ],
-          
-          // Time Stats
-          gameDuration: '3 months, 15 days',
-          serverName: 'Alpha Server',
-          endDate: new Date().toLocaleDateString(),
-        }}
-      />
+            )}
+          </div>
+        </Card>
+      </div>
     </div>
   );
 }

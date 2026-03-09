@@ -1,38 +1,27 @@
 import { useState, useEffect, useMemo, useCallback, memo } from 'react';
-import { MapContainer, TileLayer, CircleMarker, Tooltip, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, CircleMarker, Popup, useMap } from 'react-leaflet';
 import { Card } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  Globe, Route, Search, X, Filter, ChevronDown, Check 
+  Globe, Route, Search, X, Filter, ChevronDown, Check, Plane, MapPin, Layers, Handshake
 } from 'lucide-react';
-import { LiveRoute } from '../data/mockAirlines';
-import { airports as airportData } from '../data/airports';
+import { 
+  generateMockRoutes, 
+  getWorldStats,
+  LiveRoute,
+  mockAirlines 
+} from '../data/mockAirlines';
+import { airports as airportData, Airport } from '../data/airports';
 import { useLanguage } from '../contexts/LanguageContext';
 import { CurvedFlightPath } from '../components/CurvedFlightPath';
 import { RouteSidebar } from '../components/RouteSidebar';
+import { AirportInfoPanel } from '../components/AirportInfoPanel';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { useGame } from '../contexts/GameContext';
-
-interface LiveMapApiRoute {
-  id: string;
-  airline_id: string;
-  airline_name: string;
-  airline_iata: string;
-  airline_color: string;
-  origin: string;
-  destination: string;
-  aircraft_type: string;
-  status: 'active' | 'scheduled';
-}
-
-interface LiveMapApiAirline {
-  id: string;
-  name: string;
-  iata_code: string;
-  color?: string;
-}
+import { alliances as defaultAlliances, Alliance } from '../data/gameData';
+import { loadAllianceSettings } from '../utils/allianceBonuses';
 
 // Map Controller to handle view changes
 function MapController({ center, zoom }: { center?: [number, number], zoom?: number }) {
@@ -70,117 +59,141 @@ function ZoomControls() {
 // Optimized Routes Layer
 const RoutesLayer = memo(({ 
   routes, 
-  selectedAirline, 
+  selectedAirline,
+  highlightAirport,
   onRouteClick 
 }: { 
   routes: LiveRoute[]; 
-  selectedAirline: string | null; 
+  selectedAirline: string | null;
+  highlightAirport: string | null;
   onRouteClick: (route: LiveRoute) => void;
 }) => {
   return (
     <>
-      {routes.map(route => (
-        <CurvedFlightPath
-          key={route.id}
-          from={route.fromCoords}
-          to={route.toCoords}
-          color={route.airlineColor}
-          weight={selectedAirline ? 2 : 1.2}
-          opacity={selectedAirline ? 0.6 : 0.2}
-          animate={false}
-          gradient={true}
-          onClick={() => onRouteClick(route)}
-        />
-      ))}
+      {routes.map(route => {
+        const isHighlighted = highlightAirport && (route.from === highlightAirport || route.to === highlightAirport);
+        return (
+          <CurvedFlightPath
+            key={route.id}
+            from={route.fromCoords}
+            to={route.toCoords}
+            color={isHighlighted ? '#06b6d4' : route.airlineColor}
+            weight={isHighlighted ? 2.5 : selectedAirline ? 2 : 1.2}
+            opacity={isHighlighted ? 0.8 : selectedAirline ? 0.6 : 0.2}
+            animate={false}
+            gradient={true}
+            onClick={() => onRouteClick(route)}
+          />
+        );
+      })}
     </>
   );
 });
 
-// Optimized Airports Layer
+const getCountryFlag = (country: string) => {
+  const flags: Record<string, string> = {
+    'USA': '🇺🇸', 'Canada': '🇨🇦', 'Mexico': '🇲🇽', 'UK': '🇬🇧', 'France': '🇫🇷',
+    'Germany': '🇩🇪', 'Netherlands': '🇳🇱', 'Spain': '🇪🇸', 'Italy': '🇮🇹', 'Russia': '🇷🇺',
+    'Turkey': '🇹🇷', 'UAE': '🇦🇪', 'Japan': '🇯🇵', 'South Korea': '🇰🇷', 'Singapore': '🇸🇬',
+    'China': '🇨🇳', 'Thailand': '🇹🇭', 'Malaysia': '🇲🇾', 'India': '🇮🇳', 'Australia': '🇦🇺',
+    'New Zealand': '🇳🇿', 'Brazil': '🇧🇷', 'Argentina': '🇦🇷', 'Colombia': '🇨🇴', 'Peru': '🇵🇪',
+    'Chile': '🇨🇱', 'South Africa': '🇿🇦', 'Egypt': '🇪🇬', 'Ethiopia': '🇪🇹', 'Kenya': '🇰🇪',
+    'Nigeria': '🇳🇬', 'Sweden': '🇸🇪',
+  };
+  return flags[country] || '✈️';
+};
+
+// Optimized Airports Layer with dynamic sizing
 const AirportsLayer = memo(({
   airports,
   selectedOrigin,
-  onAirportClick
+  onAirportClick,
+  routeCounts,
+  showAllAirports,
+  playerHubCodes,
+  mainHubCode,
 }: {
   airports: { code: string, coords: [number, number] }[];
   selectedOrigin: string | null;
   onAirportClick: (code: string) => void;
+  routeCounts: Map<string, number>;
+  showAllAirports: boolean;
+  playerHubCodes: Set<string>;
+  mainHubCode: string;
 }) => {
-  const getCountryFlag = (country: string) => {
-    switch (country) {
-      case 'USA': return '🇺🇸';
-      case 'Canada': return '🇨🇦';
-      case 'Mexico': return '🇲🇽';
-      case 'UK': return '🇬🇧';
-      case 'France': return '🇫🇷';
-      case 'Germany': return '🇩🇪';
-      case 'Netherlands': return '🇳🇱';
-      case 'Spain': return '🇪🇸';
-      case 'Italy': return '🇮🇹';
-      case 'Russia': return '🇷🇺';
-      case 'Turkey': return '🇹🇷';
-      case 'UAE': return '🇦🇪';
-      case 'Japan': return '🇯🇵';
-      case 'South Korea': return '🇰🇷';
-      case 'Singapore': return '🇸🇬';
-      case 'China': return '🇨🇳';
-      case 'Thailand': return '🇹🇭';
-      case 'Malaysia': return '🇲🇾';
-      case 'India': return '🇮🇳';
-      case 'Australia': return '🇦🇺';
-      case 'New Zealand': return '🇳🇿';
-      case 'Brazil': return '🇧🇷';
-      case 'Argentina': return '🇦���';
-      case 'Colombia': return '🇨🇴';
-      case 'Peru': return '🇵🇪';
-      case 'Chile': return '🇨🇱';
-      case 'South Africa': return '🇿🇦';
-      case 'Egypt': return '🇪🇬';
-      case 'Ethiopia': return '🇪🇹';
-      case 'Kenya': return '🇰🇪';
-      case 'Nigeria': return '🇳🇬';
-      default: return '✈️';
-    }
-  };
+  // Combine route airports with all DB airports if showAllAirports is on
+  const displayAirports = useMemo(() => {
+    if (!showAllAirports) return airports;
+    const codeSet = new Set(airports.map(a => a.code));
+    const extra = airportData
+      .filter(a => !codeSet.has(a.code))
+      .map(a => ({ code: a.code, coords: [a.lat, a.lng] as [number, number] }));
+    return [...airports, ...extra];
+  }, [airports, showAllAirports]);
 
   return (
     <>
-      {airports.map(airport => {
+      {displayAirports.map(airport => {
         const details = airportData.find(a => a.code === airport.code);
         const country = details?.country || '';
         const flag = getCountryFlag(country);
         const name = details?.name || airport.code;
         const city = details?.city || '';
+        const count = routeCounts.get(airport.code) || 0;
+        const isSelected = selectedOrigin === airport.code;
+        const isMainHub = airport.code === mainHubCode;
+        const isPlayerHub = playerHubCodes.has(airport.code);
+
+        // Dynamic radius — player hubs are bigger
+        const baseRadius = isMainHub ? 7 : isPlayerHub ? 6 
+          : count >= 15 ? 5 : count >= 8 ? 4 : count >= 3 ? 3.5 : count > 0 ? 3 : 2;
+        const radius = isSelected ? baseRadius + 2 : baseRadius;
+
+        // Color priority: main hub > player hub > traffic tier
+        const fillColor = isSelected ? '#06b6d4'
+          : isMainHub ? '#a855f7'      // purple for main hub
+          : isPlayerHub ? '#06b6d4'    // cyan for player hubs
+          : count >= 15 ? '#f59e0b'
+          : count >= 8 ? '#06b6d4'
+          : count >= 3 ? '#a78bfa'
+          : count > 0 ? '#ffffff'
+          : '#4b5563';
+
+        const strokeColor = isSelected ? '#fff'
+          : isMainHub ? '#c084fc'
+          : isPlayerHub ? '#22d3ee'
+          : count >= 15 ? '#f59e0b'
+          : 'transparent';
+
+        const strokeWeight = isSelected ? 2 : (isMainHub || isPlayerHub) ? 2 : count >= 15 ? 1 : 0;
 
         return (
           <CircleMarker
             key={airport.code}
             center={airport.coords}
-            radius={selectedOrigin === airport.code ? 6 : 3}
+            radius={radius}
             pathOptions={{
-              fillColor: selectedOrigin === airport.code ? '#06b6d4' : '#fff',
-              fillOpacity: selectedOrigin === airport.code ? 1 : 0.8,
-              color: selectedOrigin === airport.code ? '#fff' : 'transparent',
-              weight: selectedOrigin === airport.code ? 2 : 0
+              fillColor,
+              fillOpacity: isSelected ? 1 : isMainHub ? 1 : isPlayerHub ? 0.95 : count > 0 ? 0.85 : 0.4,
+              color: strokeColor,
+              weight: strokeWeight,
             }}
             eventHandlers={{
               click: () => onAirportClick(airport.code)
             }}
           >
-            <Tooltip 
-              direction="top" 
-              offset={[0, -12]} 
-              opacity={1}
-              permanent={selectedOrigin === airport.code}
-              interactive={true}
-              className="custom-tooltip"
+            <Popup 
+              offset={[0, -8]}
+              closeButton={false}
+              autoPan={false}
+              className="custom-popup"
             >
               <div className="bg-[#1e2330] border border-[#2a2f3e] p-2 pr-2 rounded-lg shadow-2xl min-w-[300px] relative group">
                 {/* Arrow Pointer */}
                 <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-[#1e2330] border-r border-b border-[#2a2f3e] rotate-45" />
                 
                 <div className="flex items-center gap-3 relative z-10">
-                  {/* File Icon / Flag Area (Thumbnail style) */}
+                  {/* Flag */}
                   <div className="w-12 h-12 rounded-lg bg-[#0a0d14] border border-[#2a2f3e] flex items-center justify-center text-3xl shadow-inner shrink-0 select-none">
                     {flag}
                   </div>
@@ -189,33 +202,42 @@ const AirportsLayer = memo(({
                   <div className="flex flex-col flex-1 min-w-0 py-0.5">
                     <div className="flex items-center gap-2 mb-0.5">
                       <span className="text-sm font-bold text-white truncate leading-none">{name}</span>
+                      {isMainHub && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 border border-purple-500/30 whitespace-nowrap">MAIN HUB</span>
+                      )}
+                      {isPlayerHub && !isMainHub && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 whitespace-nowrap">YOUR HUB</span>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold text-[#06b6d4] bg-[#06b6d4]/10 px-1.5 py-0.5 rounded tracking-wide font-mono">
-                          {airport.code}
+                      <span className="text-[10px] font-bold text-[#06b6d4] bg-[#06b6d4]/10 px-1.5 py-0.5 rounded tracking-wide font-mono">
+                        {airport.code}
+                      </span>
+                      <span className="text-xs text-gray-400 truncate leading-none">{city}, {country}</span>
+                      {count > 0 && (
+                        <span className="text-[10px] text-gray-500 ml-auto whitespace-nowrap">
+                          {count} flights
                         </span>
-                        <span className="text-xs text-gray-400 truncate leading-none">{city}, {country}</span>
+                      )}
                     </div>
                   </div>
 
-                  {/* Close / Remove Button (Discord attachment style) */}
+                  {/* Close Button */}
                   <div className="h-full flex items-center pl-2 border-l border-white/5 ml-1">
                     <button 
-                        className="p-1.5 hover:bg-red-500/10 hover:text-red-400 text-gray-500 rounded-md transition-all group/btn"
-                        onClick={(e) => {
-                            e.stopPropagation(); // Prevent marker click
-                            if (selectedOrigin === airport.code) {
-                              onAirportClick(airport.code); // Deselect if selected
-                            }
-                        }}
-                        title={selectedOrigin === airport.code ? "Deselect Airport" : "Close"}
+                      className="p-1.5 hover:bg-red-500/10 hover:text-red-400 text-gray-500 rounded-md transition-all group/btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isSelected) onAirportClick(airport.code);
+                      }}
+                      title={isSelected ? "Deselect Airport" : "Close"}
                     >
                       <X className="w-4 h-4 transition-transform group-hover/btn:scale-110" />
                     </button>
                   </div>
                 </div>
               </div>
-            </Tooltip>
+            </Popup>
           </CircleMarker>
         );
       })}
@@ -227,81 +249,40 @@ export function LiveWorldMap() {
   const { language } = useLanguage();
   const { gameState } = useGame();
   const [routes, setRoutes] = useState<LiveRoute[]>([]);
-  const [airlines, setAirlines] = useState<LiveMapApiAirline[]>([]);
   const [selectedAirline, setSelectedAirline] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showRoutes, setShowRoutes] = useState(true);
+  const [showAllAirports, setShowAllAirports] = useState(true);
   const [selectedRoute, setSelectedRoute] = useState<LiveRoute | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [mapView, setMapView] = useState<{center?: [number, number], zoom?: number}>({});
   const [selectedOrigin, setSelectedOrigin] = useState<string | null>(null);
   
-  // New Filter States
+  // Airport info panel
+  const [isAirportInfoOpen, setIsAirportInfoOpen] = useState(false);
+  const [selectedAirportInfo, setSelectedAirportInfo] = useState<Airport | null>(null);
+  
+  // Filter States
   const [departureFilter, setDepartureFilter] = useState('');
   const [arrivalFilter, setArrivalFilter] = useState('');
   const [aircraftFilter, setAircraftFilter] = useState('');
 
-  const mapApiRouteToLiveRoute = useCallback((route: LiveMapApiRoute): LiveRoute | null => {
-    const fromAirport = airportData.find(a => a.code === route.origin);
-    const toAirport = airportData.find(a => a.code === route.destination);
-    if (!fromAirport || !toAirport) {
-      return null;
-    }
-
-    const distance = Math.sqrt(
-      Math.pow(fromAirport.lat - toAirport.lat, 2) +
-      Math.pow(fromAirport.lng - toAirport.lng, 2)
-    ) * 111;
-
-    return {
-      id: String(route.id),
-      airlineId: String(route.airline_id),
-      airlineName: route.airline_name || 'Unknown Airline',
-      airlineIata: route.airline_iata || '??',
-      airlineColor: route.airline_color || '#45B7D1',
-      from: route.origin,
-      to: route.destination,
-      fromCoords: [fromAirport.lat, fromAirport.lng],
-      toCoords: [toAirport.lat, toAirport.lng],
-      aircraftType: route.aircraft_type || 'Unknown',
-      distance,
-      status: route.status || 'active',
-    };
+  // Initialize data
+  useEffect(() => {
+    const generatedRoutes = generateMockRoutes();
+    setRoutes(generatedRoutes);
   }, []);
 
-  // Initialize live map data from backend
-  useEffect(() => {
-    let mounted = true;
-    const load = async () => {
-      try {
-        const worldId = localStorage.getItem('currentServer') || gameState.server;
-        const query = worldId ? `?world_id=${encodeURIComponent(worldId)}` : '';
-        const response = await fetch(`/api/v2/live-map${query}`);
-        if (!response.ok) {
-          throw new Error(`Status ${response.status}`);
-        }
-        const data = await response.json();
-        const mappedRoutes = ((data?.routes || []) as LiveMapApiRoute[])
-          .map(mapApiRouteToLiveRoute)
-          .filter(Boolean) as LiveRoute[];
-
-        if (!mounted) return;
-        setRoutes(mappedRoutes);
-        setAirlines((data?.airlines || []) as LiveMapApiAirline[]);
-      } catch (error) {
-        console.error('Failed to load live map routes', error);
-        if (mounted) {
-          setRoutes([]);
-          setAirlines([]);
-        }
-      }
-    };
-    load();
-    return () => {
-      mounted = false;
-    };
-  }, [gameState.server, mapApiRouteToLiveRoute]);
+  // Route counts per airport (for marker sizing)
+  const routeCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    routes.forEach(r => {
+      counts.set(r.from, (counts.get(r.from) || 0) + 1);
+      counts.set(r.to, (counts.get(r.to) || 0) + 1);
+    });
+    return counts;
+  }, [routes]);
 
   // Get unique aircraft types for the dropdown
   const aircraftTypes = useMemo(() => {
@@ -335,14 +316,12 @@ export function LiveWorldMap() {
       const parts = query.split(' ');
       
       if (parts.length === 2) {
-        // Search for specific route (e.g. "LED OVB")
         const [from, to] = parts;
         filtered = filtered.filter(r => 
           (r.from === from && r.to === to) || 
           (r.from === to && r.to === from)
         );
       } else {
-        // Search for airport or airline
         filtered = filtered.filter(r => 
           r.airlineName.toUpperCase().includes(query) ||
           r.airlineIata.includes(query) ||
@@ -355,7 +334,7 @@ export function LiveWorldMap() {
     return filtered;
   }, [routes, selectedAirline, searchQuery, departureFilter, arrivalFilter, aircraftFilter]);
 
-  // Extract unique airports for markers
+  // Extract unique airports for markers (from route data)
   const airports = useMemo(() => {
     const uniqueAirports = new Map<string, { code: string, coords: [number, number] }>();
     routes.forEach(route => {
@@ -375,26 +354,25 @@ export function LiveWorldMap() {
   }, []);
 
   const onAirportClick = useCallback((code: string) => {
-    setSelectedOrigin(prev => {
-      if (prev === code) {
-        return null;
-      } else if (prev) {
-        // Check for route
-        const route = routes.find(r => 
-          (r.from === prev && r.to === code) || 
-          (r.from === code && r.to === prev)
-        );
-        
-        if (route) {
-          handleRouteClick(route);
-          return null; // Reset selection after finding route
-        }
-        return code; // Switch selection to new airport
-      } else {
-        return code;
-      }
-    });
-  }, [routes, handleRouteClick]);
+    // Open airport info panel
+    const airport = airportData.find(a => a.code === code);
+    if (airport) {
+      setSelectedAirportInfo(airport);
+      setIsAirportInfoOpen(true);
+      setSelectedOrigin(code);
+      // Zoom to airport
+      setMapView({ center: [airport.lat, airport.lng], zoom: 5 });
+    }
+  }, []);
+
+  const handleAirportNavigate = useCallback((code: string) => {
+    const airport = airportData.find(a => a.code === code);
+    if (airport) {
+      setSelectedAirportInfo(airport);
+      setSelectedOrigin(code);
+      setMapView({ center: [airport.lat, airport.lng], zoom: 5 });
+    }
+  }, []);
 
   const performSearch = useCallback((query: string) => {
     const q = query.toUpperCase().trim();
@@ -414,67 +392,116 @@ export function LiveWorldMap() {
         const centerLng = (route.fromCoords[1] + route.toCoords[1]) / 2;
         setMapView({ center: [centerLat, centerLng], zoom: 4 });
       }
-    } else if (parts.length === 1 && parts[0].length === 3) {
-      const airport = airports.find(a => a.code === parts[0]);
+    } else if (parts.length === 1 && q.length >= 3) {
+      // Search for airport by code or city name
+      const airport = airportData.find(a => 
+        a.code === q || a.city.toUpperCase().includes(q) || a.name.toUpperCase().includes(q)
+      );
       if (airport) {
-        setMapView({ center: airport.coords, zoom: 6 });
+        setSelectedAirportInfo(airport);
+        setIsAirportInfoOpen(true);
+        setSelectedOrigin(airport.code);
+        setMapView({ center: [airport.lat, airport.lng], zoom: 6 });
       }
     }
-  }, [routes, airports]);
+  }, [routes]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     performSearch(searchQuery);
   };
 
-  const stats = useMemo(() => {
-    const totalDistance = routes.reduce((sum, route) => sum + route.distance, 0);
-    return {
-      routes: routes.length,
-      totalDistance: Math.round(totalDistance),
-    };
-  }, [routes]);
+  // Player hub data for map markers
+  const mainHubCode = gameState.airline.hubAirport || 'JFK';
+  const playerHubCodes = useMemo(() => {
+    const codes = new Set<string>([mainHubCode]);
+    (gameState.hubs || []).forEach(h => codes.add(h.airportCode));
+    return codes;
+  }, [gameState.hubs, mainHubCode]);
+
+  const stats = getWorldStats(routes);
 
   return (
     <div className="relative h-[calc(100vh-8rem)] w-full bg-[#0a0d14] overflow-hidden rounded-xl border border-[#1a1f2e]">
-      {/* Global overrides for leaflet tooltip */}
+      {/* Global overrides for leaflet popup */}
       <style>
         {`
-          .leaflet-tooltip.custom-tooltip {
+          .leaflet-popup.custom-popup .leaflet-popup-content-wrapper {
             background-color: transparent !important;
             border: none !important;
             box-shadow: none !important;
             padding: 0 !important;
+            border-radius: 0 !important;
           }
-          .leaflet-tooltip.custom-tooltip:before {
+          .leaflet-popup.custom-popup .leaflet-popup-content {
+            margin: 0 !important;
+            width: auto !important;
+          }
+          .leaflet-popup.custom-popup .leaflet-popup-tip-container {
             display: none !important;
-            border: none !important;
+          }
+          .leaflet-popup.custom-popup .leaflet-popup-close-button {
+            display: none !important;
           }
         `}
       </style>
 
+      {/* Airport Info Panel (Left Sidebar) */}
+      <AirportInfoPanel
+        isOpen={isAirportInfoOpen}
+        onClose={() => {
+          setIsAirportInfoOpen(false);
+          setSelectedOrigin(null);
+        }}
+        airport={selectedAirportInfo}
+        routes={routes}
+        onRouteClick={(route) => {
+          handleRouteClick(route);
+        }}
+        onAirportNavigate={handleAirportNavigate}
+      />
+
       {/* Filters Button & Dropdown */}
       <div className="absolute top-6 right-6 z-[2000] flex flex-col items-end">
-        <motion.button
-          onClick={() => setIsFilterOpen(!isFilterOpen)}
-          className={`
-            flex items-center gap-2 px-4 py-2.5 rounded-xl border backdrop-blur-md shadow-2xl transition-all duration-200
-            ${isFilterOpen 
-              ? 'bg-blue-500/20 border-blue-500/50 text-blue-300' 
-              : 'bg-[#1a1f2e]/90 border-[#2a2f3e] text-gray-300 hover:bg-[#252b3b] hover:border-gray-600'
-            }
-          `}
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-        >
-          <Filter className="w-4 h-4" />
-          <span className="font-medium text-sm">Filters</span>
-          <div className="w-[1px] h-4 bg-white/10 mx-1" />
-          <span className="text-xs font-bold opacity-60">
-            {filteredRoutes.length > 0 ? filteredRoutes.length : '0'} flights
-          </span>
-          <ChevronDown className={`w-3 h-3 ml-1 transition-transform duration-300 ${isFilterOpen ? 'rotate-180' : ''}`} />
-        </motion.button>
+        <div className="flex items-center gap-2">
+          {/* Show All Airports Toggle */}
+          <motion.button
+            onClick={() => setShowAllAirports(!showAllAirports)}
+            className={`
+              flex items-center gap-2 px-3 py-2.5 rounded-xl border backdrop-blur-md shadow-2xl transition-all duration-200
+              ${showAllAirports
+                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                : 'bg-[#1a1f2e]/90 border-[#2a2f3e] text-gray-300 hover:bg-[#252b3b] hover:border-gray-600'
+              }
+            `}
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+          >
+            <MapPin className="w-4 h-4" />
+            <span className="font-medium text-sm hidden sm:inline">All Airports</span>
+          </motion.button>
+
+          <motion.button
+            onClick={() => setIsFilterOpen(!isFilterOpen)}
+            className={`
+              flex items-center gap-2 px-4 py-2.5 rounded-xl border backdrop-blur-md shadow-2xl transition-all duration-200
+              ${isFilterOpen 
+                ? 'bg-blue-500/20 border-blue-500/50 text-blue-300' 
+                : 'bg-[#1a1f2e]/90 border-[#2a2f3e] text-gray-300 hover:bg-[#252b3b] hover:border-gray-600'
+              }
+            `}
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+          >
+            <Filter className="w-4 h-4" />
+            <span className="font-medium text-sm">Filters</span>
+            <div className="w-[1px] h-4 bg-white/10 mx-1" />
+            <span className="text-xs font-bold opacity-60">
+              {filteredRoutes.length > 0 ? filteredRoutes.length : '0'} flights
+            </span>
+            <ChevronDown className={`w-3 h-3 ml-1 transition-transform duration-300 ${isFilterOpen ? 'rotate-180' : ''}`} />
+          </motion.button>
+        </div>
 
         <AnimatePresence>
           {isFilterOpen && (
@@ -500,7 +527,7 @@ export function LiveWorldMap() {
               </div>
 
               <div className="p-4 space-y-5 max-h-[60vh] overflow-y-auto scrollbar-thin scrollbar-thumb-gray-700 scrollbar-track-transparent">
-                {/* Network / Airline Selection */}
+                {/* Airline Selection */}
                 <div>
                   <div className="flex justify-between items-center mb-3">
                     <label className="text-xs font-bold text-gray-400 uppercase tracking-wider">
@@ -517,7 +544,7 @@ export function LiveWorldMap() {
                   </div>
                   
                   <div className="grid grid-cols-2 gap-2">
-                    {airlines.map((airline) => {
+                    {mockAirlines.map((airline) => {
                       const isActive = selectedAirline === airline.id;
                       return (
                         <motion.button
@@ -535,9 +562,9 @@ export function LiveWorldMap() {
                         >
                           <div 
                             className={`w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-bold shadow-sm transition-transform group-hover:scale-110 ${isActive ? 'scale-110' : ''}`}
-                            style={{ backgroundColor: airline.color || '#45B7D1', color: '#fff' }}
+                            style={{ backgroundColor: airline.color, color: '#fff' }}
                           >
-                            {airline.iata_code}
+                            {airline.iata}
                           </div>
                           
                           <div className="flex-1 min-w-0">
@@ -641,7 +668,7 @@ export function LiveWorldMap() {
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search IATA (e.g. 'JFK' or 'LHR JFK')..."
+              placeholder="Search airport, city, or route (e.g. 'JFK' or 'London' or 'LHR JFK')..."
               className="flex-1 bg-transparent border-none text-white placeholder-gray-500 focus-visible:ring-0 focus-visible:ring-offset-0 text-lg h-10"
             />
             {searchQuery && (
@@ -673,7 +700,7 @@ export function LiveWorldMap() {
 
         {/* Example Search Chips */}
         <div className="mt-3 flex justify-center items-center gap-2 pointer-events-auto animate-in fade-in slide-in-from-top-2 duration-500 delay-150">
-          <span className="text-[10px] uppercase tracking-wider text-gray-500 font-medium">Try searching:</span>
+          <span className="text-[10px] uppercase tracking-wider text-gray-500 font-medium">Try:</span>
           <Badge 
             variant="outline" 
             className="cursor-pointer hover:bg-blue-500/20 hover:text-blue-300 hover:border-blue-500/30 text-xs text-gray-400 border-gray-700 bg-[#1a1f2e]/80 backdrop-blur transition-all"
@@ -696,17 +723,24 @@ export function LiveWorldMap() {
           </Badge>
           <Badge 
             variant="outline" 
+            className="cursor-pointer hover:bg-amber-500/20 hover:text-amber-300 hover:border-amber-500/30 text-xs text-gray-400 border-gray-700 bg-[#1a1f2e]/80 backdrop-blur transition-all"
+            onClick={() => {
+              setSearchQuery('Dubai');
+              setTimeout(() => performSearch('Dubai'), 0);
+            }}
+          >
+            Dubai
+          </Badge>
+          <Badge 
+            variant="outline" 
             className="cursor-pointer hover:bg-green-500/20 hover:text-green-300 hover:border-green-500/30 text-xs text-gray-400 border-gray-700 bg-[#1a1f2e]/80 backdrop-blur transition-all"
             onClick={() => {
               setSearchQuery('SkyWings');
             }}
           >
-            Airline Name
+            SkyWings
           </Badge>
         </div>
-
-        {/* Airline Filters - REMOVED: Now inside the Filter Dropdown */}
-        {/* <div className="mt-4 flex flex-wrap gap-2 justify-center pointer-events-auto">...</div> */}
       </div>
 
       {/* Map Container */}
@@ -732,7 +766,8 @@ export function LiveWorldMap() {
           {showRoutes && (
             <RoutesLayer 
               routes={filteredRoutes} 
-              selectedAirline={selectedAirline} 
+              selectedAirline={selectedAirline}
+              highlightAirport={selectedOrigin}
               onRouteClick={handleRouteClick} 
             />
           )}
@@ -740,24 +775,61 @@ export function LiveWorldMap() {
           <AirportsLayer 
             airports={airports} 
             selectedOrigin={selectedOrigin} 
-            onAirportClick={onAirportClick} 
+            onAirportClick={onAirportClick}
+            routeCounts={routeCounts}
+            showAllAirports={showAllAirports}
+            playerHubCodes={playerHubCodes}
+            mainHubCode={mainHubCode}
           />
 
           <ZoomControls />
         </MapContainer>
       </div>
 
-      {/* Stats Footer (Minimal) */}
+      {/* Stats Footer */}
       <div className="absolute bottom-6 left-6 z-[1000] hidden md:block">
-        <div className="flex gap-4">
+        <div className="flex gap-3">
+          <Badge variant="outline" className="bg-[#1a1f2e]/80 border-[#2a2f3e] text-gray-300 backdrop-blur px-3 py-1.5 flex gap-2">
+            <MapPin className="w-3 h-3 text-emerald-400" />
+            <span>{airportData.length} airports</span>
+          </Badge>
           <Badge variant="outline" className="bg-[#1a1f2e]/80 border-[#2a2f3e] text-gray-300 backdrop-blur px-3 py-1.5 flex gap-2">
             <Globe className="w-3 h-3 text-cyan-400" />
-            <span>{stats.totalDistance.toLocaleString()} km total routes</span>
+            <span>{stats.totalDistance.toLocaleString()} km network</span>
           </Badge>
           <Badge variant="outline" className="bg-[#1a1f2e]/80 border-[#2a2f3e] text-gray-300 backdrop-blur px-3 py-1.5 flex gap-2">
             <Route className="w-3 h-3 text-purple-400" />
-            <span>{stats.routes} active routes</span>
+            <span>{stats.routes} active flights</span>
           </Badge>
+
+          {/* Legend */}
+          <div className="flex items-center gap-3 ml-2 px-3 py-1.5 bg-[#1a1f2e]/80 border border-[#2a2f3e] backdrop-blur rounded-full">
+            <div className="flex items-center gap-1.5">
+              <div className="w-2.5 h-2.5 rounded-full bg-purple-500 ring-2 ring-purple-400/40" />
+              <span className="text-[10px] text-gray-400">Main Hub</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="w-2 h-2 rounded-full bg-cyan-400 ring-2 ring-cyan-400/40" />
+              <span className="text-[10px] text-gray-400">Your Hub</span>
+            </div>
+            <div className="w-px h-3 bg-gray-700" />
+            <div className="flex items-center gap-1.5">
+              <div className="w-2 h-2 rounded-full bg-amber-400" />
+              <span className="text-[10px] text-gray-400">Major</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+              <span className="text-[10px] text-gray-400">Intl</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="w-1.5 h-1.5 rounded-full bg-violet-400" />
+              <span className="text-[10px] text-gray-400">Regional</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="w-1 h-1 rounded-full bg-gray-500" />
+              <span className="text-[10px] text-gray-400">Inactive</span>
+            </div>
+          </div>
         </div>
       </div>
 

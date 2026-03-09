@@ -1,0 +1,22 @@
+services:
+  backend:
+    build:
+      context: ../..
+      dockerfile: deploy/linux/Dockerfile.backend
+    container_name: fmpro-backend
+    restart: unless-stopped
+    env_file:
+      - ./backend.env
+    expose:
+      - "8000"
+
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/linux/Dockerfile.frontend
+    container_name: fmpro-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"

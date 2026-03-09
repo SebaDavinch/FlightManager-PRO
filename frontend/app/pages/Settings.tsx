@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { Card } from '../components/ui/card';
 import { Button } from '../components/ui/button';
@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { IntegrationSettingsModal } from '../components/IntegrationSettingsModal';
+import { getAdminDiscordSettings, updateAdminDiscordBotSettings } from '../utils/adminDiscordApi';
 
 interface SettingsState {
   // General
@@ -75,11 +76,6 @@ interface SettingsState {
   soundEffects: boolean;
   soundVolume: number;
   
-  // Privacy
-  profileVisibility: 'public' | 'friends' | 'private';
-  showStatistics: boolean;
-  allowFriendRequests: boolean;
-  
   // Accessibility
   reducedMotion: boolean;
   highContrast: boolean;
@@ -109,9 +105,6 @@ const defaultSettings: SettingsState = {
   notifyWeather: true,
   soundEffects: true,
   soundVolume: 70,
-  profileVisibility: 'public',
-  showStatistics: true,
-  allowFriendRequests: true,
   reducedMotion: false,
   highContrast: false,
   screenReader: false,
@@ -149,7 +142,6 @@ export function Settings() {
     { id: 'general', label: 'General', icon: Globe },
     { id: 'interface', label: 'Interface', icon: Palette },
     { id: 'notifications', label: 'Notifications', icon: Bell },
-    { id: 'privacy', label: 'Privacy', icon: Shield },
     { id: 'accessibility', label: 'Accessibility', icon: Accessibility },
     { id: 'account', label: 'Account', icon: User },
   ];
@@ -539,63 +531,6 @@ export function Settings() {
                       />
                     </div>
                   )}
-                </div>
-              </div>
-            </Card>
-          )}
-
-          {/* Privacy */}
-          {activeSection === 'privacy' && (
-            <Card className="bg-[#0f1420] border-[#1a1f2e] p-6">
-              <div className="flex items-center gap-3 mb-6">
-                <Shield className="w-6 h-6 text-green-400" />
-                <h2 className="text-xl font-bold text-white">Privacy Settings</h2>
-              </div>
-
-              <div className="space-y-6">
-                <div>
-                  <label className="flex items-center gap-2 text-sm font-medium text-gray-300 mb-3">
-                    <Eye className="w-4 h-4" />
-                    Profile Visibility
-                  </label>
-                  <div className="grid grid-cols-3 gap-3">
-                    {(['public', 'friends', 'private'] as const).map((visibility) => (
-                      <button
-                        key={visibility}
-                        onClick={() => updateSetting('profileVisibility', visibility)}
-                        className={`p-4 rounded-lg border-2 transition-all ${
-                          settings.profileVisibility === visibility
-                            ? 'bg-green-500/20 border-green-500 text-white'
-                            : 'bg-[#0a0e1a] border-[#1a1f2e] text-gray-400 hover:border-green-500/50'
-                        }`}
-                      >
-                        <div className="font-bold capitalize">{visibility}</div>
-                        <div className="text-xs mt-1">
-                          {visibility === 'public' && 'Everyone'}
-                          {visibility === 'friends' && 'Friends only'}
-                          {visibility === 'private' && 'Only me'}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-4">
-                  <SettingToggle
-                    icon={<Eye className="w-4 h-4" />}
-                    label="Show Statistics Publicly"
-                    description="Allow others to see your airline statistics"
-                    checked={settings.showStatistics}
-                    onChange={(checked) => updateSetting('showStatistics', checked)}
-                  />
-
-                  <SettingToggle
-                    icon={<User className="w-4 h-4" />}
-                    label="Allow Friend Requests"
-                    description="Let other players send you friend requests"
-                    checked={settings.allowFriendRequests}
-                    onChange={(checked) => updateSetting('allowFriendRequests', checked)}
-                  />
                 </div>
               </div>
             </Card>
@@ -1097,10 +1032,91 @@ function TelegramIntegrationCard() {
 function DiscordIntegrationCard() {
   const [isConnected, setIsConnected] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [initialSettings, setInitialSettings] = useState<{
+    webhookUrl?: string;
+    notifications?: {
+      flights?: boolean;
+      financial?: boolean;
+      maintenance?: boolean;
+      weather?: boolean;
+    };
+  }>({});
 
-  const handleSave = (settings: any) => {
-    console.log('Discord settings saved:', settings);
-    setIsConnected(true);
+  useEffect(() => {
+    let mounted = true;
+
+    const load = async () => {
+      try {
+        setIsLoading(true);
+        const response = await getAdminDiscordSettings();
+        if (!mounted) return;
+
+        const botInfo = (response.botInfo || {}) as Record<string, unknown>;
+        const webhookUrl = String(botInfo.webhookUrl || '').trim();
+        const notifications = (botInfo.notifications && typeof botInfo.notifications === 'object')
+          ? botInfo.notifications as Record<string, unknown>
+          : {};
+
+        setInitialSettings({
+          webhookUrl,
+          notifications: {
+            flights: notifications.flights as boolean | undefined,
+            financial: notifications.financial as boolean | undefined,
+            maintenance: notifications.maintenance as boolean | undefined,
+            weather: notifications.weather as boolean | undefined,
+          },
+        });
+
+        setIsConnected(Boolean(webhookUrl));
+      } catch {
+        if (mounted) {
+          setIsConnected(false);
+        }
+      } finally {
+        if (mounted) setIsLoading(false);
+      }
+    };
+
+    void load();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleSave = async (settings: any) => {
+    try {
+      setIsLoading(true);
+      const webhookUrl = String(settings?.webhookUrl || '').trim();
+      await updateAdminDiscordBotSettings({
+        webhookUrl,
+        tokenPreview: webhookUrl ? webhookUrl.slice(0, 36) + '...' : '',
+        tokenMasked: webhookUrl ? '••••••••••••••••••••••••••••••••••••••••••••••••••••' : '',
+        notifications: {
+          flights: Boolean(settings?.notifications?.flights),
+          financial: Boolean(settings?.notifications?.financial),
+          maintenance: Boolean(settings?.notifications?.maintenance),
+          weather: Boolean(settings?.notifications?.weather),
+        },
+        status: webhookUrl ? 'Online' : 'Offline',
+      });
+
+      setInitialSettings({
+        webhookUrl,
+        notifications: {
+          flights: Boolean(settings?.notifications?.flights),
+          financial: Boolean(settings?.notifications?.financial),
+          maintenance: Boolean(settings?.notifications?.maintenance),
+          weather: Boolean(settings?.notifications?.weather),
+        },
+      });
+      setIsConnected(Boolean(webhookUrl));
+      toast.success('Discord bot settings saved to server');
+    } catch {
+      toast.error('Failed to save Discord bot settings');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -1124,6 +1140,7 @@ function DiscordIntegrationCard() {
           
           <Button
             onClick={() => setIsSettingsOpen(true)}
+            disabled={isLoading}
             variant="outline"
             className={`min-w-[100px] ${
               isConnected
@@ -1131,7 +1148,7 @@ function DiscordIntegrationCard() {
                 : 'border-cyan-500/50 text-cyan-400 hover:bg-cyan-500/10 hover:border-cyan-500'
             }`}
           >
-            {isConnected ? 'Configure' : 'Setup'}
+            {isLoading ? 'Loading...' : (isConnected ? 'Configure' : 'Setup')}
           </Button>
         </div>
       </div>
@@ -1141,6 +1158,7 @@ function DiscordIntegrationCard() {
         onOpenChange={setIsSettingsOpen}
         provider="discord"
         isConnected={isConnected}
+        initialSettings={initialSettings}
         onSave={handleSave}
       />
     </>

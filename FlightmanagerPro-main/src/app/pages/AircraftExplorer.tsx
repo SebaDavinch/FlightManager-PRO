@@ -402,6 +402,44 @@ interface AircraftExplorerCardProps {
   getCategoryColor: (category: string) => string;
 }
 
+// Aircraft photo mapping by model keyword / manufacturer
+const AIRCRAFT_PHOTOS: Record<string, string> = {
+  '737': 'https://images.unsplash.com/photo-1716918267727-77868e4abafa?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxCb2VpbmclMjA3MzclMjBjb21tZXJjaWFsJTIwYWlycGxhbmUlMjBmbHlpbmd8ZW58MXx8fHwxNzcyNTUxNzMxfDA&ixlib=rb-4.1.0&q=80&w=1080',
+  '747': 'https://images.unsplash.com/photo-1703595614892-514be6bc6f74?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxCb2VpbmclMjA3NDclMjBqdW1ibyUyMGpldCUyMGFpcnBsYW5lfGVufDF8fHx8MTc3MjU1MTczNHww&ixlib=rb-4.1.0&q=80&w=1080',
+  '757': 'https://images.unsplash.com/photo-1716918267727-77868e4abafa?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxCb2VpbmclMjA3MzclMjBjb21tZXJjaWFsJTIwYWlycGxhbmUlMjBmbHlpbmd8ZW58MXx8fHwxNzcyNTUxNzMxfDA&ixlib=rb-4.1.0&q=80&w=1080',
+  '767': 'https://images.unsplash.com/photo-1682380116425-f103d66c5cf1?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxCb2VpbmclMjA3NzclMjB3aWRlYm9keSUyMGFpcnBsYW5lfGVufDF8fHx8MTc3MjU1MTczMXww&ixlib=rb-4.1.0&q=80&w=1080',
+  '777': 'https://images.unsplash.com/photo-1682380116425-f103d66c5cf1?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxCb2VpbmclMjA3NzclMjB3aWRlYm9keSUyMGFpcnBsYW5lfGVufDF8fHx8MTc3MjU1MTczMXww&ixlib=rb-4.1.0&q=80&w=1080',
+  '787': 'https://images.unsplash.com/photo-1567446188702-dcdff3690c76?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxCb2VpbmclMjA3ODclMjBEcmVhbWxpbmVyJTIwYWlycGxhbmV8ZW58MXx8fHwxNzcyNTUxNzMyfDA&ixlib=rb-4.1.0&q=80&w=1080',
+  'A31': 'https://images.unsplash.com/photo-1685873781066-7158776983ca?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBaXJidXMlMjBBMzIwJTIwY29tbWVyY2lhbCUyMGFpcmNyYWZ0fGVufDF8fHx8MTc3MjU1MTczMXww&ixlib=rb-4.1.0&q=80&w=1080',
+  'A32': 'https://images.unsplash.com/photo-1685873781066-7158776983ca?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBaXJidXMlMjBBMzIwJTIwY29tbWVyY2lhbCUyMGFpcmNyYWZ0fGVufDF8fHx8MTc3MjU1MTczMXww&ixlib=rb-4.1.0&q=80&w=1080',
+  'A33': 'https://images.unsplash.com/photo-1769723417984-6e98fc314c1e?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBaXJidXMlMjBBMzUwJTIwbW9kZXJuJTIwYWlycGxhbmV8ZW58MXx8fHwxNzcyNTUxNzM0fDA&ixlib=rb-4.1.0&q=80&w=1080',
+  'A34': 'https://images.unsplash.com/photo-1769723417984-6e98fc314c1e?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBaXJidXMlMjBBMzUwJTIwbW9kZXJuJTIwYWlycGxhbmV8ZW58MXx8fHwxNzcyNTUxNzM0fDA&ixlib=rb-4.1.0&q=80&w=1080',
+  'A35': 'https://images.unsplash.com/photo-1769723417984-6e98fc314c1e?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBaXJidXMlMjBBMzUwJTIwbW9kZXJuJTIwYWlycGxhbmV8ZW58MXx8fHwxNzcyNTUxNzM0fDA&ixlib=rb-4.1.0&q=80&w=1080',
+  'A38': 'https://images.unsplash.com/photo-1559192802-70f9a40125db?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBaXJidXMlMjBBMzgwJTIwbGFyZ2UlMjBhaXJwbGFuZXxlbnwxfHx8fDE3NzI1NTE3MzJ8MA&ixlib=rb-4.1.0&q=80&w=1080',
+  'A22': 'https://images.unsplash.com/photo-1685873781066-7158776983ca?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBaXJidXMlMjBBMzIwJTIwY29tbWVyY2lhbCUyMGFpcmNyYWZ0fGVufDF8fHx8MTc3MjU1MTczMXww&ixlib=rb-4.1.0&q=80&w=1080',
+};
+
+const MANUFACTURER_PHOTOS: Record<string, string> = {
+  'Boeing': 'https://images.unsplash.com/photo-1716918267727-77868e4abafa?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxCb2VpbmclMjA3MzclMjBjb21tZXJjaWFsJTIwYWlycGxhbmUlMjBmbHlpbmd8ZW58MXx8fHwxNzcyNTUxNzMxfDA&ixlib=rb-4.1.0&q=80&w=1080',
+  'Airbus': 'https://images.unsplash.com/photo-1685873781066-7158776983ca?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBaXJidXMlMjBBMzIwJTIwY29tbWVyY2lhbCUyMGFpcmNyYWZ0fGVufDF8fHx8MTc3MjU1MTczMXww&ixlib=rb-4.1.0&q=80&w=1080',
+  'Embraer': 'https://images.unsplash.com/photo-1734750026662-dc763f0f95ae?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxFbWJyYWVyJTIwcmVnaW9uYWwlMjBqZXQlMjBhaXJwbGFuZXxlbnwxfHx8fDE3NzI1NTE3MzN8MA&ixlib=rb-4.1.0&q=80&w=1080',
+  'Bombardier': 'https://images.unsplash.com/photo-1704874841992-d15f1dc0fbf8?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxCb21iYXJkaWVyJTIwQ1JKJTIwcmVnaW9uYWwlMjBhaXJjcmFmdHxlbnwxfHx8fDE3NzI1NTE3MzN8MA&ixlib=rb-4.1.0&q=80&w=1080',
+  'McDonnell Douglas': 'https://images.unsplash.com/photo-1672136882892-4758ddd19826?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxNY0Rvbm5lbGwlMjBEb3VnbGFzJTIwTUQtMTElMjBhaXJwbGFuZXxlbnwxfHx8fDE3NzI1NTE3NTZ8MA&ixlib=rb-4.1.0&q=80&w=1080',
+  'ATR': 'https://images.unsplash.com/photo-1706723532458-392730ad1277?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBVFIlMjB0dXJib3Byb3AlMjBhaXJwbGFuZXxlbnwxfHx8fDE3NzI1NTE3MzR8MA&ixlib=rb-4.1.0&q=80&w=1080',
+  'Sukhoi': 'https://images.unsplash.com/photo-1612277655063-8b4c77c5cb02?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxTdWtob2klMjBTdXBlcmpldCUyMGFpcnBsYW5lfGVufDF8fHx8MTc3MjU1MTczNXww&ixlib=rb-4.1.0&q=80&w=1080',
+};
+
+const DEFAULT_AIRCRAFT_PHOTO = 'https://images.unsplash.com/photo-1768117006106-7bbcbeae54a2?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxjb21tZXJjaWFsJTIwYWlycGxhbmUlMjBzdW5zZXQlMjBza3l8ZW58MXx8fHwxNzcyNTUxNzU2fDA&ixlib=rb-4.1.0&q=80&w=1080';
+
+function getAircraftPhoto(model: string, manufacturer: string): string {
+  // Try model-specific match first (e.g. "737-800" -> match "737")
+  for (const key of Object.keys(AIRCRAFT_PHOTOS)) {
+    if (model.includes(key)) return AIRCRAFT_PHOTOS[key];
+  }
+  // Fallback to manufacturer
+  return MANUFACTURER_PHOTOS[manufacturer] || DEFAULT_AIRCRAFT_PHOTO;
+}
+
 const AircraftExplorerCard = React.forwardRef<HTMLDivElement, AircraftExplorerCardProps>(({
   aircraft,
   index,
@@ -422,14 +460,15 @@ const AircraftExplorerCard = React.forwardRef<HTMLDivElement, AircraftExplorerCa
       transition={{ duration: 0.2, delay: index * 0.02 }}
     >
       <Card className="group relative bg-gradient-to-br from-[#0a0d14] via-[#0f1420] to-[#0a0d14] border-[#1a1f2e] overflow-hidden hover:border-cyan-500/40 transition-all duration-300">
-        {/* Background Pattern */}
-        <div className="absolute inset-0 opacity-5">
-          <div
-            className="absolute inset-0"
-            style={{
-              backgroundImage: `url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='1'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")`,
-            }}
+        {/* Aircraft Photo Background */}
+        <div className="absolute inset-0">
+          <img
+            src={getAircraftPhoto(aircraft.model, aircraft.manufacturer)}
+            alt=""
+            className="w-full h-full object-cover opacity-20 group-hover:opacity-30 transition-opacity duration-500 group-hover:scale-105 transform transition-transform"
           />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0d14] via-[#0a0d14]/80 to-[#0a0d14]/40" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0a0d14]/60 to-transparent" />
         </div>
 
         <div className="relative p-6">

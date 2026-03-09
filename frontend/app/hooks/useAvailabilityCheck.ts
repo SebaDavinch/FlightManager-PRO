@@ -63,32 +63,7 @@ export function useAvailabilityCheck(
 
     // Debounce
     const timeoutId = setTimeout(() => {
-      // Try backend check first
-      (async () => {
-        try {
-          const res = await fetch(`/api/check?type=${checkType}&value=${encodeURIComponent(value)}`);
-          if (res.ok) {
-            const json = await res.json();
-            if (json.available === true) {
-              setIsAvailable(true);
-              setStatus('available');
-              setMessage(checkType === 'email' ? 'Email is available' : checkType === 'nickname' ? 'Nickname is available' : checkType === 'iata' ? 'IATA code is available' : 'ICAO code is available');
-            } else if (json.available === false) {
-              setIsAvailable(false);
-              setStatus('unavailable');
-              setMessage(checkType === 'email' ? 'This email is already registered' : checkType === 'nickname' ? 'This nickname is already taken' : checkType === 'iata' ? 'This IATA code is already in use' : 'This ICAO code is already in use');
-            } else {
-              // Backend couldn't determine — fallback to local check
-              checkAvailability(value, checkType);
-            }
-          } else {
-            checkAvailability(value, checkType);
-          }
-        } catch (err) {
-          // Network or backend error — fallback to local check
-          checkAvailability(value, checkType);
-        }
-      })();
+      checkAvailability(value, checkType);
     }, debounceMs);
 
     return () => clearTimeout(timeoutId);

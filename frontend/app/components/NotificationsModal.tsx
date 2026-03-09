@@ -1,11 +1,18 @@
-import { useState, useEffect } from 'react';
-import { Bell, X, Plane, ShoppingBag, AlertTriangle, Package, CheckCircle, Sparkles, Calendar, CloudRain, Wrench, Flame } from 'lucide-react';
+import { useState, useEffect, useContext } from 'react';
+import { Bell, X, Plane, ShoppingBag, AlertTriangle, Package, CheckCircle, Sparkles, Calendar, CloudRain, Wrench, Flame, Users, UserPlus, Check, XCircle, Handshake, ThumbsUp, ThumbsDown, ExternalLink } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { useLanguage } from '../contexts/LanguageContext';
+import { Button } from './ui/button';
+import { toast } from 'sonner';
+import { GameContext } from '../contexts/GameContext';
+import { useNavigate } from 'react-router';
+import { Alliance, AllianceMember } from '../data/gameData';
+import { joinAllianceInCollection, listAlliancesFromCollection } from '../utils/alliancesApi';
+import { getAllianceClientState, setAllianceClientState } from '../utils/allianceClientStateApi';
 
 interface Notification {
   id: string;
-  type: 'delivery' | 'market' | 'discontinued' | 'info' | 'event' | 'weather' | 'lifespan_warning' | 'lifespan_critical' | 'aircraft_emergency';
+  type: 'delivery' | 'market' | 'discontinued' | 'info' | 'event' | 'weather' | 'lifespan_warning' | 'lifespan_critical' | 'aircraft_emergency' | 'alliance_join_request' | 'alliance_invite' | 'alliance_codeshare' | 'alliance_member' | 'alliance_application_approved' | 'alliance_application_declined' | 'fuel_low';
   title: string;
   message: string;
   timestamp: string;
@@ -18,6 +25,17 @@ interface Notification {
     fines?: number;
   };
   reputationImpact?: number;
+  // Alliance-specific
+  allianceData?: {
+    allianceId?: string;
+    allianceName: string;
+    allianceTag: string;
+    allianceColor: string;
+    airlineName: string;
+    airlineIata: string;
+    type: 'join_request' | 'invite';
+  };
+  actionTaken?: 'accepted' | 'declined' | null;
 }
 
 const notificationIcons = {
@@ -30,6 +48,13 @@ const notificationIcons = {
   lifespan_warning: { icon: AlertTriangle, color: 'text-amber-500', bg: 'bg-gradient-to-br from-amber-500/20 to-orange-500/20' },
   lifespan_critical: { icon: AlertTriangle, color: 'text-red-500', bg: 'bg-gradient-to-br from-red-500/20 to-orange-600/20' },
   aircraft_emergency: { icon: Flame, color: 'text-red-600', bg: 'bg-gradient-to-br from-red-600/30 to-red-500/30' },
+  alliance_join_request: { icon: UserPlus, color: 'text-purple-400', bg: 'bg-gradient-to-br from-purple-500/20 to-pink-500/20' },
+  alliance_invite: { icon: Users, color: 'text-cyan-400', bg: 'bg-gradient-to-br from-cyan-500/20 to-blue-500/20' },
+  alliance_codeshare: { icon: Handshake, color: 'text-amber-400', bg: 'bg-gradient-to-br from-amber-500/20 to-yellow-500/20' },
+  alliance_member: { icon: Users, color: 'text-emerald-400', bg: 'bg-gradient-to-br from-emerald-500/20 to-green-500/20' },
+  fuel_low: { icon: AlertTriangle, color: 'text-orange-400', bg: 'bg-gradient-to-br from-orange-500/20 to-red-500/20' },
+  alliance_application_approved: { icon: ThumbsUp, color: 'text-emerald-400', bg: 'bg-gradient-to-br from-emerald-500/20 to-green-500/20' },
+  alliance_application_declined: { icon: ThumbsDown, color: 'text-red-400', bg: 'bg-gradient-to-br from-red-500/20 to-rose-500/20' },
 };
 
 // Mock notifications
@@ -198,6 +223,72 @@ const mockNotifications: Notification[] = [
     },
     reputationImpact: 50,
   },
+  {
+    id: '19',
+    type: 'alliance_join_request',
+    title: 'Alliance Join Request',
+    message: 'Alliance "Sky High" (SH) has requested to join your airline "Delta Air"',
+    timestamp: '1 day ago',
+    read: false,
+    allianceData: {
+      allianceName: 'Sky High',
+      allianceTag: 'SH',
+      allianceColor: '#FF5733',
+      airlineName: 'Delta Air',
+      airlineIata: 'DL',
+      type: 'join_request',
+    },
+    actionTaken: null,
+  },
+  {
+    id: '20',
+    type: 'alliance_invite',
+    title: 'Alliance Invite',
+    message: 'You have been invited to join the alliance "Star Alliance" (SA) by airline "Lufthansa"',
+    timestamp: '1 day ago',
+    read: false,
+    allianceData: {
+      allianceName: 'Star Alliance',
+      allianceTag: 'SA',
+      allianceColor: '#FFC300',
+      airlineName: 'Lufthansa',
+      airlineIata: 'LH',
+      type: 'invite',
+    },
+    actionTaken: null,
+  },
+  {
+    id: '21',
+    type: 'alliance_application_approved',
+    title: 'Alliance Application Approved!',
+    message: 'Your application to join "OneWorld" [OW] has been approved! You are now a member of the alliance.',
+    timestamp: '3 hours ago',
+    read: false,
+    allianceData: {
+      allianceName: 'OneWorld',
+      allianceTag: 'OW',
+      allianceColor: '#E91E63',
+      airlineName: '',
+      airlineIata: '',
+      type: 'join_request',
+    },
+  },
+  {
+    id: '22',
+    type: 'alliance_application_declined',
+    title: 'Alliance Application Declined',
+    message: 'Your application to join "SkyTeam" [ST] has been declined. You can try again later or apply to another alliance.',
+    timestamp: '5 hours ago',
+    read: false,
+    allianceData: {
+      allianceName: 'SkyTeam',
+      allianceTag: 'ST',
+      allianceColor: '#2196F3',
+      airlineName: '',
+      airlineIata: '',
+      type: 'join_request',
+    },
+  },
 ];
 
 const mockNotificationsRu: Notification[] = [
@@ -327,7 +418,7 @@ const mockNotificationsRu: Notification[] = [
     id: '15',
     type: 'event',
     title: '⛷️ Зимняя Олимпиада - Пекин',
-    message: 'Олимпийские игры в екине (PEK) - премиум цены на азиатских маршрутах!',
+    message: 'Олимпийские игры в Пекине (PEK) - премиум цены на азиатских маршрутах!',
     timestamp: '1 день назад',
     read: true,
     eventIcon: '⛷️',
@@ -365,19 +456,187 @@ const mockNotificationsRu: Notification[] = [
     },
     reputationImpact: 50,
   },
+  {
+    id: '19',
+    type: 'alliance_join_request',
+    title: 'Запрос на вступление в альянс',
+    message: 'Альянс "Sky High" (SH) запросил вступление в вашу авиакомпанию "Delta Air"',
+    timestamp: '1 день назад',
+    read: false,
+    allianceData: {
+      allianceName: 'Sky High',
+      allianceTag: 'SH',
+      allianceColor: '#FF5733',
+      airlineName: 'Delta Air',
+      airlineIata: 'DL',
+      type: 'join_request',
+    },
+    actionTaken: null,
+  },
+  {
+    id: '20',
+    type: 'alliance_invite',
+    title: 'Приглашение в альянс',
+    message: 'Вы были приглашены вступить в альянс "Star Alliance" (SA) авиакомпанией "Lufthansa"',
+    timestamp: '1 день назад',
+    read: false,
+    allianceData: {
+      allianceName: 'Star Alliance',
+      allianceTag: 'SA',
+      allianceColor: '#FFC300',
+      airlineName: 'Lufthansa',
+      airlineIata: 'LH',
+      type: 'invite',
+    },
+    actionTaken: null,
+  },
+  {
+    id: '21',
+    type: 'alliance_application_approved',
+    title: 'Заявка в альянс одобрена!',
+    message: 'Ваша заявка на вступление в альянс "OneWorld" [OW] была одобрена! Вы теперь участник альянса.',
+    timestamp: '3 часа назад',
+    read: false,
+    allianceData: {
+      allianceName: 'OneWorld',
+      allianceTag: 'OW',
+      allianceColor: '#E91E63',
+      airlineName: '',
+      airlineIata: '',
+      type: 'join_request',
+    },
+  },
+  {
+    id: '22',
+    type: 'alliance_application_declined',
+    title: 'Заявка в альянс отклонена',
+    message: 'Ваша заявка на вступление в альянс "SkyTeam" [ST] была отклонена. Вы можете попробовать снова или подать заявку в другой альянс.',
+    timestamp: '5 часов назад',
+    read: false,
+    allianceData: {
+      allianceName: 'SkyTeam',
+      allianceTag: 'ST',
+      allianceColor: '#2196F3',
+      airlineName: '',
+      airlineIata: '',
+      type: 'join_request',
+    },
+  },
 ];
 
 export function NotificationsModal() {
   const { language } = useLanguage();
+  const gameContext = useContext(GameContext);
+  const gameState = gameContext?.gameState;
+  const currentUser = gameContext?.currentUser;
+  const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
-  const [notifications, setNotifications] = useState<Notification[]>(
-    language === 'ru' ? mockNotificationsRu : mockNotifications
-  );
+  const [stateLoaded, setStateLoaded] = useState(false);
+  const [notifications, setNotifications] = useState<Notification[]>(() => {
+    const fallback = language === 'ru' ? mockNotificationsRu : mockNotifications;
+    return fallback;
+  });
+  const [lastFuelAlertDay, setLastFuelAlertDay] = useState<string>('');
 
   // Обновление уведомлений при смене языка
   useEffect(() => {
-    setNotifications(language === 'ru' ? mockNotificationsRu : mockNotifications);
-  }, [language]);
+    const loadState = async () => {
+      const fallback = language === 'ru' ? mockNotificationsRu : mockNotifications;
+      try {
+        const state = await getAllianceClientState();
+        const loaded = Array.isArray(state.notifications) ? (state.notifications as Notification[]) : [];
+        setNotifications(loaded.length ? loaded : fallback);
+      } catch {
+        setNotifications(fallback);
+      } finally {
+        setStateLoaded(true);
+      }
+    };
+    void loadState();
+  }, [language, currentUser?.id]);
+
+  useEffect(() => {
+    if (!stateLoaded) return;
+    void setAllianceClientState({ notifications: notifications as any[] });
+  }, [notifications, stateLoaded]);
+
+  // Inject fuel alert notifications based on gameState
+  useEffect(() => {
+    if (!gameState) return; // Not inside GameProvider yet
+    const reserves = gameState.fuelReserves;
+    if (!reserves || !reserves.totalCapacity || reserves.totalCapacity <= 0) return;
+    
+    const dayKey = `${gameState.date.year}-${gameState.date.month}-${gameState.date.day}`;
+    if (dayKey === lastFuelAlertDay) return; // Already alerted this day
+
+    const pct = (reserves.currentGallons / reserves.totalCapacity) * 100;
+    const dailyConsumption = reserves.dailyFuelGallons || 0;
+    
+    if (dailyConsumption <= 0) return; // No active routes consuming fuel
+
+    let fuelNotification: Notification | null = null;
+    const daysRemaining = reserves.currentGallons > 0 
+      ? Math.floor(reserves.currentGallons / dailyConsumption) 
+      : 0;
+
+    if (reserves.currentGallons <= 0) {
+      fuelNotification = {
+        id: `fuel-empty-${dayKey}`,
+        type: 'fuel_low',
+        title: language === 'ru' ? '🛢️ Топливные резервы исчерпаны!' : '🛢️ Fuel Reserves Depleted!',
+        message: language === 'ru' 
+          ? `Ваши топливные резервы полностью исчерпаны. Все топливо закупается по рыночной цене $${gameState.fuelPrice?.currentPrice?.toFixed(2) || '0.00'}/гал. Пополните запасы!`
+          : `Your fuel reserves are empty. All fuel is now purchased at market price $${gameState.fuelPrice?.currentPrice?.toFixed(2) || '0.00'}/gal. Refill your depot!`,
+        timestamp: language === 'ru' ? 'Только что' : 'Just now',
+        read: false,
+        severity: 'emergency',
+        eventIcon: '🛢️',
+      };
+    } else if (pct <= 5) {
+      fuelNotification = {
+        id: `fuel-critical-${dayKey}`,
+        type: 'fuel_low',
+        title: language === 'ru' ? '⛽ КРИТИЧЕСКИЙ уровень топлива!' : '⛽ CRITICAL Fuel Level!',
+        message: language === 'ru'
+          ? `Осталось всего ${reserves.currentGallons.toLocaleString()} гал (${pct.toFixed(1)}%). Хватит на ~${daysRemaining} дней. Срочно пополните запасы!`
+          : `Only ${reserves.currentGallons.toLocaleString()} gal remaining (${pct.toFixed(1)}%). ~${daysRemaining} days of reserves left. Refill immediately!`,
+        timestamp: language === 'ru' ? 'Только что' : 'Just now',
+        read: false,
+        severity: 'critical',
+        eventIcon: '⛽',
+      };
+    } else if (pct <= 10) {
+      fuelNotification = {
+        id: `fuel-low-${dayKey}`,
+        type: 'fuel_low',
+        title: language === 'ru' ? '⛽ Низкий уровень топлива' : '⛽ Low Fuel Reserves',
+        message: language === 'ru'
+          ? `Уровень резервов ${pct.toFixed(1)}% (${reserves.currentGallons.toLocaleString()} гал). Хватит на ~${daysRemaining} дней. Рекомендуется пополнить.`
+          : `Reserve level at ${pct.toFixed(1)}% (${reserves.currentGallons.toLocaleString()} gal). ~${daysRemaining} days remaining. Consider refilling.`,
+        timestamp: language === 'ru' ? 'Только что' : 'Just now',
+        read: false,
+        severity: 'warning',
+        eventIcon: '⛽',
+      };
+    }
+
+    if (fuelNotification) {
+      setLastFuelAlertDay(dayKey);
+      setNotifications(prev => {
+        // Remove previous fuel alerts from same day to avoid duplication
+        const filtered = prev.filter(n => !n.id.startsWith('fuel-'));
+        return [fuelNotification!, ...filtered];
+      });
+      // Also show toast
+      if (reserves.currentGallons <= 0) {
+        toast.error(fuelNotification.title);
+      } else if (pct <= 5) {
+        toast.warning(fuelNotification.title);
+      } else {
+        toast.info(fuelNotification.title);
+      }
+    }
+  }, [gameState?.date.day, gameState?.date.month, gameState?.date.year, gameState?.fuelReserves?.currentGallons]);
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
@@ -420,6 +679,124 @@ export function NotificationsModal() {
       ru: 'Всё прочитано!',
     },
   };
+
+  const handleAllianceAction = async (id: string, action: 'accepted' | 'declined') => {
+    let actedNotification: Notification | null = null;
+    const updatedNotifications = notifications.map(n => {
+      if (n.id === id && (n.type === 'alliance_join_request' || n.type === 'alliance_invite')) {
+        actedNotification = n;
+        return {
+          ...n,
+          actionTaken: action,
+          read: true,
+        };
+      }
+      return n;
+    });
+
+    let nextNotifications = updatedNotifications;
+
+    if ((actedNotification?.type === 'alliance_join_request' || actedNotification?.type === 'alliance_invite') && actedNotification.allianceData) {
+      const alliance = actedNotification.allianceData;
+
+      let resolvedAllianceId = alliance.allianceId;
+      if (!resolvedAllianceId) {
+        try {
+          const records = await listAlliancesFromCollection(gameState?.server || undefined);
+          const foundCollection = (records || []).find((record) =>
+            String(record.tag || '').toUpperCase() === String(alliance.allianceTag || '').toUpperCase() ||
+            String(record.alliance_name || '').toLowerCase() === String(alliance.allianceName || '').toLowerCase(),
+          );
+          if (foundCollection?.id) {
+            resolvedAllianceId = foundCollection.id;
+          }
+        } catch {
+          resolvedAllianceId = undefined;
+        }
+      }
+
+      if (action === 'accepted' && !resolvedAllianceId) {
+        toast.error('Alliance not found in collection');
+        return;
+      }
+
+      if (action === 'accepted' && resolvedAllianceId) {
+        try {
+          await joinAllianceInCollection(resolvedAllianceId);
+        } catch {
+          // collection sync is best-effort; keep legacy local fallback
+        }
+
+        if (gameState?.airline) {
+          const newMember: AllianceMember = {
+            airlineIata: gameState.airline.iata,
+            airlineName: gameState.airline.name,
+            airlineLogo: gameState.airline.logo,
+            ownerName: currentUser?.nickname || currentUser?.email?.split('@')[0] || 'Player',
+            role: 'member',
+            joinedDate: `${gameState.date.year}-${String(gameState.date.month).padStart(2, '0')}-${String(gameState.date.day).padStart(2, '0')}`,
+            contribution: 0,
+            routes: gameState.routes?.length || 0,
+            fleet: gameState.fleet?.length || 0,
+            hub: gameState.airline.hubAirport,
+          };
+
+          try {
+            const state = await getAllianceClientState();
+            const map = state?.member_overrides && typeof state.member_overrides === 'object'
+              ? state.member_overrides
+              : {};
+            const current = Array.isArray(map?.[resolvedAllianceId]) ? map[resolvedAllianceId] : [];
+            const exists = current.some((m: AllianceMember) => m.airlineIata === newMember.airlineIata);
+            map[resolvedAllianceId] = exists ? current : [...current, newMember];
+            await setAllianceClientState({ member_overrides: map as Record<string, any[]> });
+          } catch {
+            // best-effort sync only
+          }
+        }
+      }
+
+      const resultNotification: Notification = {
+        id: `alliance-result-${Date.now()}`,
+        type: action === 'accepted' ? 'alliance_application_approved' : 'alliance_application_declined',
+        title: action === 'accepted' ? 'Alliance Application Approved!' : 'Alliance Application Declined',
+        message: action === 'accepted'
+          ? `Your application to join "${alliance.allianceName}" [${alliance.allianceTag}] has been approved!`
+          : `Your application to join "${alliance.allianceName}" [${alliance.allianceTag}] has been declined.`,
+        timestamp: language === 'ru' ? 'Только что' : 'Just now',
+        read: false,
+        allianceData: {
+          allianceId: resolvedAllianceId,
+          allianceName: alliance.allianceName,
+          allianceTag: alliance.allianceTag,
+          allianceColor: alliance.allianceColor,
+          airlineName: alliance.airlineName,
+          airlineIata: alliance.airlineIata,
+          type: 'join_request',
+        },
+      };
+
+      nextNotifications = [resultNotification, ...updatedNotifications];
+    }
+
+    setNotifications(nextNotifications);
+    toast.success(`Alliance ${action === 'accepted' ? 'accepted' : 'declined'}`);
+  };
+
+  const handleNotificationNavigate = (notification: Notification) => {
+    // Mark as read
+    setNotifications(prev => prev.map(n => n.id === notification.id ? { ...n, read: true } : n));
+    setIsOpen(false);
+
+    if (notification.type === 'alliance_application_approved') {
+      navigate('/my-alliance');
+    } else if (notification.type === 'alliance_application_declined') {
+      navigate('/alliances');
+    }
+  };
+
+  const isNavigable = (type: Notification['type']) => 
+    type === 'alliance_application_approved' || type === 'alliance_application_declined';
 
   return (
     <>
@@ -506,7 +883,13 @@ export function NotificationsModal() {
                               : 'bg-[#1a1f2e] border-cyan-500/20'
                         }
                         hover:border-cyan-500/50
+                        ${isNavigable(notification.type) ? 'cursor-pointer' : ''}
                       `}
+                      onClick={() => {
+                        if (isNavigable(notification.type)) {
+                          handleNotificationNavigate(notification);
+                        }
+                      }}
                     >
                       {/* Icon */}
                       <div className={`w-10 h-10 rounded-lg ${iconConfig.bg} flex items-center justify-center flex-shrink-0 ${(isEvent || isWeather) && !notification.read ? 'animate-pulse' : ''}`}>
@@ -523,17 +906,86 @@ export function NotificationsModal() {
                           <h4 className={`font-bold text-sm ${notification.read ? 'text-gray-300' : isEvent ? 'text-amber-300' : isWeather ? 'text-blue-300' : 'text-white'}`}>
                             {notification.title}
                           </h4>
-                          {!notification.read && (
+                          {!notification.read && !(notification.type === 'alliance_join_request' || notification.type === 'alliance_invite') && (
                             <div className={`w-2 h-2 rounded-full flex-shrink-0 mt-1 ${isEvent ? 'bg-amber-500 animate-pulse' : isWeather ? 'bg-blue-500 animate-pulse' : 'bg-cyan-500'}`} />
                           )}
                         </div>
                         <p className="text-sm text-gray-400 mb-2">{notification.message}</p>
+
+                        {/* Alliance action buttons (inline) */}
+                        {(notification.type === 'alliance_join_request' || notification.type === 'alliance_invite') && (
+                          <div className="mt-2 mb-1">
+                            {notification.actionTaken === null ? (
+                              <div className="flex items-center gap-2">
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); handleAllianceAction(notification.id, 'accepted'); }}
+                                  className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 rounded-lg text-emerald-400 text-xs font-medium transition-all"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  {language === 'ru' ? 'Принять' : 'Accept'}
+                                </button>
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); handleAllianceAction(notification.id, 'declined'); }}
+                                  className="flex items-center gap-1.5 px-3 py-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 rounded-lg text-red-400 text-xs font-medium transition-all"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  {language === 'ru' ? 'Отклонить' : 'Decline'}
+                                </button>
+                                {notification.allianceData && (
+                                  <span
+                                    className="ml-auto text-[10px] font-mono px-1.5 py-0.5 rounded border"
+                                    style={{ color: notification.allianceData.allianceColor, borderColor: `${notification.allianceData.allianceColor}30`, backgroundColor: `${notification.allianceData.allianceColor}10` }}
+                                  >
+                                    [{notification.allianceData.allianceTag}]
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <div className={`flex items-center gap-1.5 text-xs font-medium ${
+                                notification.actionTaken === 'accepted' ? 'text-emerald-400' : 'text-red-400'
+                              }`}>
+                                {notification.actionTaken === 'accepted' ? (
+                                  <><Check className="w-3.5 h-3.5" /> {language === 'ru' ? 'Принято' : 'Accepted'}</>
+                                ) : (
+                                  <><XCircle className="w-3.5 h-3.5" /> {language === 'ru' ? 'Отклонено' : 'Declined'}</>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Alliance application result badge */}
+                        {(notification.type === 'alliance_application_approved' || notification.type === 'alliance_application_declined') && notification.allianceData && (
+                          <div className="mt-1 mb-2 flex items-center gap-2 flex-wrap">
+                            <span
+                              className="text-[10px] font-mono px-1.5 py-0.5 rounded border"
+                              style={{ color: notification.allianceData.allianceColor, borderColor: `${notification.allianceData.allianceColor}30`, backgroundColor: `${notification.allianceData.allianceColor}10` }}
+                            >
+                              [{notification.allianceData.allianceTag}] {notification.allianceData.allianceName}
+                            </span>
+                            <span className={`flex items-center gap-1 text-[10px] font-medium ${notification.type === 'alliance_application_approved' ? 'text-emerald-400' : 'text-red-400'}`}>
+                              {notification.type === 'alliance_application_approved' ? (
+                                <><Check className="w-3 h-3" /> {language === 'ru' ? 'Одобрено' : 'Approved'}</>
+                              ) : (
+                                <><XCircle className="w-3 h-3" /> {language === 'ru' ? 'Отклонено' : 'Declined'}</>
+                              )}
+                            </span>
+                            <span className="ml-auto flex items-center gap-1 text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors">
+                              <ExternalLink className="w-3 h-3" />
+                              {notification.type === 'alliance_application_approved'
+                                ? (language === 'ru' ? 'Перейти в альянс' : 'Go to Alliance')
+                                : (language === 'ru' ? 'Найти альянс' : 'Browse Alliances')
+                              }
+                            </span>
+                          </div>
+                        )}
+
                         <span className="text-xs text-gray-500">{notification.timestamp}</span>
                       </div>
 
                       {/* Delete Button */}
                       <button
-                        onClick={() => handleDelete(notification.id)}
+                        onClick={(e) => { e.stopPropagation(); handleDelete(notification.id); }}
                         className="text-gray-500 hover:text-red-400 transition-colors flex-shrink-0"
                       >
                         <X className="w-4 h-4" />

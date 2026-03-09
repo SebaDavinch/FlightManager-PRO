@@ -1,3 +1,6 @@
+*.zip
+releases/
+deploy/flight-manager-game-only-deploy-*/
 node_modules/
 .env
 .DS_Store

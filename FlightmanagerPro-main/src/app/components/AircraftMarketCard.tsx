@@ -31,7 +31,6 @@ interface AircraftMarketCardProps {
       maxVolume: number; // cubic meters
     };
     variant?: string;
-    image?: string;
   };
   type: 'new' | 'lease' | 'used';
   onPurchase?: () => void;
@@ -53,8 +52,7 @@ const aircraftImages: Record<string, string> = {
 };
 
 // Получить URL изображения самолета
-const getAircraftImage = (manufacturer: string, model: string, category: string, explicitImage?: string): string => {
-  if (explicitImage) return explicitImage;
+const getAircraftImage = (manufacturer: string, model: string, category: string): string => {
   // Try to match by manufacturer and model prefix
   const key = `${manufacturer} ${model.split('-')[0]}`;
   if (aircraftImages[key]) return aircraftImages[key];
@@ -132,7 +130,7 @@ export function AircraftMarketCard({ aircraft, type, onPurchase, onLease }: Airc
         {/* Background Aircraft Image */}
         <div className="absolute inset-0 overflow-hidden">
           <ImageWithFallback
-            src={getAircraftImage(aircraft.manufacturer, aircraft.model, aircraft.category, aircraft.image)}
+            src={getAircraftImage(aircraft.manufacturer, aircraft.model, aircraft.category)}
             alt={`${aircraft.manufacturer} ${aircraft.model}`}
             className="w-full h-full object-cover opacity-60 transition-all duration-700 group-hover:scale-110 group-hover:opacity-70"
           />

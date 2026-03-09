@@ -37,7 +37,7 @@ export function DraggableFlightBlock({ block, style, onDelete, minutesToTime }: 
     // Оптимизация: сравниваем только id блока
     end: (item, monitor) => {
       if (!monitor.didDrop()) {
-        // Drag был о��менён, можно выполнить rollback если нужно
+        // Drag был оменён, можно выполнить rollback если нужно
       }
     },
   }), [block.id, block.from, block.to, block.day, block.startTime]); // Минимальные зависимости
@@ -54,7 +54,7 @@ export function DraggableFlightBlock({ block, style, onDelete, minutesToTime }: 
   return (
     <div
       ref={drag}
-      className="absolute h-full rounded-lg border-2 border-white/20 p-1.5 md:p-2 group hover:border-white/40 transition-all cursor-move overflow-hidden hover:shadow-lg"
+      className="absolute w-full h-full rounded-lg border-2 border-white/20 p-1.5 md:p-2 group hover:border-white/40 transition-all cursor-move overflow-hidden hover:shadow-lg"
       style={{
         ...style,
         opacity: isDragging ? 0.5 : 1,

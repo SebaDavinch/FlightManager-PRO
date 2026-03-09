@@ -1,6 +1,6 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from pydantic import BaseModel
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple, Set
 import json
 import os
 import time
@@ -8,7 +8,10 @@ import threading
 import datetime
 from dateutil import parser
 from dotenv import load_dotenv
-from . import pocketbase_client
+try:
+    from . import pocketbase_client
+except Exception:
+    import pocketbase_client
 try:
     print(f"[backend] pocketbase_client POCKETBASE_URL={pocketbase_client.POCKETBASE_URL}, ADMIN_TOKEN_SET={bool(pocketbase_client.ADMIN_TOKEN)}")
 except Exception as _e:
@@ -19,13 +22,34 @@ import math
 import random
 import requests
 import shutil
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 BASE_DIR = os.path.dirname(__file__)
 load_dotenv(os.path.join(BASE_DIR, '.env'))
 
 BASE_DIR = os.path.dirname(__file__)
 DATA_FILE = os.path.join(BASE_DIR, 'data.json')
+PAGES_CONTENT_FILE = os.path.join(BASE_DIR, 'pages_content.json')
+WIKI_CONTENT_FILE = os.path.join(BASE_DIR, 'wiki_content.json')
+PROFILE_CONTENT_FILE = os.path.join(BASE_DIR, 'profile_content.json')
+NEWS_DIR = os.path.join(BASE_DIR, 'news')
+NEWS_CONTENT_FILE = os.path.join(NEWS_DIR, 'content.json')
+LEGACY_NEWS_CONTENT_FILE = os.path.join(BASE_DIR, 'news_content.json')
+ADMIN_DIR = os.path.join(BASE_DIR, 'admin')
+ADMIN_STAFF_FILE = os.path.join(ADMIN_DIR, 'staff.json')
+ADMIN_REGISTRATION_FILE = os.path.join(ADMIN_DIR, 'registration.json')
+ADMIN_DISCORD_FILE = os.path.join(ADMIN_DIR, 'discord.json')
+ADMIN_FINANCES_FILE = os.path.join(ADMIN_DIR, 'finances.json')
+ALLIANCE_SETTINGS_FILE = os.path.join(ADMIN_DIR, 'alliance_settings.json')
+ALLIANCE_CLIENT_STATE_FILE = os.path.join(ADMIN_DIR, 'alliance_client_state.json')
+ALLIANCE_LOGS_DIR = os.path.join(BASE_DIR, 'alliance_logs')
+DISCORD_LINK_FILE = os.path.join(ADMIN_DIR, 'discord_links.json')
+LANDING_DIR = os.path.join(BASE_DIR, 'landing')
+LANDING_CONTENT_FILE = os.path.join(LANDING_DIR, 'content.json')
+
+ALLIANCE_LOG_MAX_BYTES = max(256 * 1024, int(os.getenv('ALLIANCE_LOG_MAX_BYTES', '2097152') or 2097152))
+ALLIANCE_LOG_MAX_LIMIT = max(10, int(os.getenv('ALLIANCE_LOG_MAX_LIMIT', '200') or 200))
+_alliance_logs_lock = threading.Lock()
 
 class Company(BaseModel):
     name: str
@@ -51,33 +75,16 @@ LOGO_DIR = os.path.join(BASE_DIR, 'airline_logos')
 os.makedirs(LOGO_DIR, exist_ok=True)
 app.mount('/static/airline_logos', StaticFiles(directory=LOGO_DIR), name='airline_logos')
 
+# Serve uploaded alliance logos
+ALLIANCE_LOGO_DIR = os.path.join(BASE_DIR, 'alliance_logos')
+os.makedirs(ALLIANCE_LOGO_DIR, exist_ok=True)
+app.mount('/static/alliance_logos', StaticFiles(directory=ALLIANCE_LOGO_DIR), name='alliance_logos')
+os.makedirs(ALLIANCE_LOGS_DIR, exist_ok=True)
+
 
 @app.on_event('startup')
 def startup_restore_worlds():
-    """On API startup, restore running world timers both from local `data.json` and from PocketBase if admin token present."""
-    # Restore local worlds
-    try:
-        data = read_data()
-        ws = data.get('worlds_states', {})
-        for world_id, state in (ws.items() if isinstance(ws, dict) else []):
-            try:
-                paused = bool(state.get('paused', True))
-                if not paused:
-                    # start local thread if not already running
-                    if world_id in _game_threads and _game_threads[world_id].is_alive():
-                        continue
-                    interval = int(state.get('tick_interval_minutes', state.get('turn_minutes', 30))) * 60
-                    stop_event = threading.Event()
-                    _game_thread_stops[world_id] = stop_event
-                    t = threading.Thread(target=_game_loop, args=(world_id, interval), daemon=True)
-                    _game_threads[world_id] = t
-                    t.start()
-            except Exception:
-                continue
-    except Exception:
-        pass
-
-    # Restore PB-driven worlds if admin token provided
+    """On API startup, restore PB-driven worlds only."""
     if os.getenv('POCKETBASE_ADMIN_TOKEN'):
         try:
             # call existing sync which starts threads for PB records
@@ -94,20 +101,2064 @@ _game_threads = {}
 _game_thread_stops = {}
 _pb_game_threads = {}
 _pb_game_thread_stops = {}
+_json_write_lock = threading.Lock()
+
+
+def _write_json_atomic(file_path: str, payload: Dict[str, Any]) -> None:
+    directory = os.path.dirname(file_path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+
+    temp_path = f"{file_path}.tmp-{int(time.time() * 1000)}-{random.randint(1000, 9999)}"
+    with _json_write_lock:
+        with open(temp_path, 'w', encoding='utf-8') as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(temp_path, file_path)
 
 def read_data():
     if not os.path.exists(DATA_FILE):
         return {"company": None, "worlds": []}
     with open(DATA_FILE, 'r', encoding='utf-8') as f:
-        return json.load(f)
+        raw = f.read()
+
+    try:
+        payload = json.loads(raw)
+        if isinstance(payload, dict):
+            return payload
+    except Exception:
+        pass
+
+    try:
+        normalized = raw.lstrip('\ufeff\r\n\t ')
+        decoder = json.JSONDecoder()
+        payload, _ = decoder.raw_decode(normalized)
+        if isinstance(payload, dict):
+            return payload
+    except Exception:
+        pass
+
+    return {"company": None, "worlds": []}
 
 def write_data(data):
     with open(DATA_FILE, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
+
+def _read_pages_content() -> Optional[dict]:
+    if not os.path.exists(PAGES_CONTENT_FILE):
+        return None
+    try:
+        with open(PAGES_CONTENT_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        if isinstance(payload, dict):
+            return payload
+    except Exception:
+        return None
+    return None
+
+
+def _write_pages_content(payload: dict) -> None:
+    with open(PAGES_CONTENT_FILE, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _read_discord_link_content() -> Optional[dict]:
+    if not os.path.exists(DISCORD_LINK_FILE):
+        return None
+    try:
+        with open(DISCORD_LINK_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        if isinstance(payload, dict):
+            return payload
+    except Exception:
+        return None
+    return None
+
+
+def _write_discord_link_content(payload: dict) -> None:
+    with open(DISCORD_LINK_FILE, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _read_alliance_settings_content() -> Optional[dict]:
+    if not os.path.exists(ALLIANCE_SETTINGS_FILE):
+        return None
+    try:
+        with open(ALLIANCE_SETTINGS_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def _write_alliance_settings_content(payload: dict) -> None:
+    _write_json_atomic(ALLIANCE_SETTINGS_FILE, payload)
+
+
+def _read_alliance_client_state_content() -> Optional[dict]:
+    if not os.path.exists(ALLIANCE_CLIENT_STATE_FILE):
+        return None
+    try:
+        with open(ALLIANCE_CLIENT_STATE_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def _write_alliance_client_state_content(payload: dict) -> None:
+    _write_json_atomic(ALLIANCE_CLIENT_STATE_FILE, payload)
+
+
+def _read_wiki_content() -> Optional[dict]:
+    if not os.path.exists(WIKI_CONTENT_FILE):
+        return None
+    try:
+        with open(WIKI_CONTENT_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        if isinstance(payload, dict):
+            return payload
+    except Exception:
+        return None
+    return None
+
+
+def _write_wiki_content(payload: dict) -> None:
+    with open(WIKI_CONTENT_FILE, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _read_profile_content() -> Optional[dict]:
+    if not os.path.exists(PROFILE_CONTENT_FILE):
+        return None
+    try:
+        with open(PROFILE_CONTENT_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        if isinstance(payload, dict):
+            return payload
+    except Exception:
+        return None
+    return None
+
+
+def _write_profile_content(payload: dict) -> None:
+    with open(PROFILE_CONTENT_FILE, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _read_news_content() -> Optional[dict]:
+    source_path = None
+    if os.path.exists(NEWS_CONTENT_FILE):
+        source_path = NEWS_CONTENT_FILE
+    elif os.path.exists(LEGACY_NEWS_CONTENT_FILE):
+        source_path = LEGACY_NEWS_CONTENT_FILE
+
+    if not source_path:
+        return None
+
+    try:
+        with open(source_path, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        if isinstance(payload, dict):
+            if source_path == LEGACY_NEWS_CONTENT_FILE and not os.path.exists(NEWS_CONTENT_FILE):
+                try:
+                    _write_news_content(payload)
+                except Exception:
+                    pass
+            return payload
+    except Exception:
+        return None
+    return None
+
+
+def _write_news_content(payload: dict) -> None:
+    os.makedirs(NEWS_DIR, exist_ok=True)
+    with open(NEWS_CONTENT_FILE, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _read_admin_staff_content() -> Optional[dict]:
+    if not os.path.exists(ADMIN_STAFF_FILE):
+        return None
+    try:
+        with open(ADMIN_STAFF_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def _validate_admin_token(token: Optional[str]) -> bool:
+    """Validate admin token against local `fm_admins` collection in data.json or env var."""
+    if not token:
+        return False
+    try:
+        data = read_data()
+        admins = data.get('fm_admins') if isinstance(data.get('fm_admins'), list) else []
+        for a in admins:
+            if str(a.get('tokenKey') or '') == str(token):
+                return True
+    except Exception:
+        pass
+
+    # Allow a fallback token from environment for CI / external bots
+    env_token = os.getenv('ADMIN_API_TOKEN') or os.getenv('POCKETBASE_ADMIN_TOKEN')
+    if env_token and str(env_token) == str(token):
+        return True
+
+    return False
+
+
+@app.middleware('http')
+async def _admin_protect_middleware(request: Request, call_next):
+    path = request.url.path or ''
+    # Protect any /api/admin endpoints by requiring X-Admin-Token or Bearer token
+    if path.startswith('/api/admin'):
+        token = request.headers.get('X-Admin-Token') or request.headers.get('Authorization')
+        if token and token.lower().startswith('bearer '):
+            token = token.split(' ', 1)[1]
+        if not _validate_admin_token(token):
+            raise HTTPException(status_code=403, detail='admin access required')
+    return await call_next(request)
+
+
+def _write_admin_staff_content(payload: dict) -> None:
+    os.makedirs(ADMIN_DIR, exist_ok=True)
+    with open(ADMIN_STAFF_FILE, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _read_admin_registration_content() -> Optional[dict]:
+    if not os.path.exists(ADMIN_REGISTRATION_FILE):
+        return None
+    try:
+        with open(ADMIN_REGISTRATION_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def _write_admin_registration_content(payload: dict) -> None:
+    os.makedirs(ADMIN_DIR, exist_ok=True)
+    with open(ADMIN_REGISTRATION_FILE, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _read_admin_discord_content() -> Optional[dict]:
+    if not os.path.exists(ADMIN_DISCORD_FILE):
+        return None
+    try:
+        with open(ADMIN_DISCORD_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def _write_admin_discord_content(payload: dict) -> None:
+    _write_json_atomic(ADMIN_DISCORD_FILE, payload)
+
+
+def _read_admin_finances_content() -> Optional[dict]:
+    if not os.path.exists(ADMIN_FINANCES_FILE):
+        return None
+    try:
+        with open(ADMIN_FINANCES_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def _write_admin_finances_content(payload: dict) -> None:
+    os.makedirs(ADMIN_DIR, exist_ok=True)
+    with open(ADMIN_FINANCES_FILE, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _read_landing_content() -> Optional[dict]:
+    if not os.path.exists(LANDING_CONTENT_FILE):
+        return None
+    try:
+        with open(LANDING_CONTENT_FILE, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def _write_landing_content(payload: dict) -> None:
+    os.makedirs(LANDING_DIR, exist_ok=True)
+    with open(LANDING_CONTENT_FILE, 'w', encoding='utf-8') as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _build_landing_content_defaults() -> Dict[str, Any]:
+    return {
+        'features': [
+            {
+                'title': 'Fleet Management',
+                'desc': 'Purchase, lease, and manage aircraft. Configure seat layouts, IFE systems, and amenities for maximum profit.',
+                'color': 'cyan',
+                'icon': 'Plane',
+            },
+            {
+                'title': 'Route Network',
+                'desc': 'Build global routes with Smart Pair system. Analyze demand, competition, and optimize your network.',
+                'color': 'blue',
+                'icon': 'Route',
+            },
+            {
+                'title': 'Financial Empire',
+                'desc': 'Track revenue, costs, and profits in real-time. Manage fuel hedging, staff salaries, and investments.',
+                'color': 'emerald',
+                'icon': 'DollarSign',
+            },
+            {
+                'title': 'Alliances',
+                'desc': 'Form alliances with other players. Share codeshares, coordinate routes, and dominate the skies together.',
+                'color': 'purple',
+                'icon': 'Users',
+            },
+            {
+                'title': 'Live World',
+                'desc': 'Dynamic weather, fuel prices, and world events affect your airline. Adapt to survive and thrive.',
+                'color': 'orange',
+                'icon': 'Globe',
+            },
+            {
+                'title': 'Leaderboards',
+                'desc': 'Compete with thousands of players worldwide. Climb the ranks and prove your airline management skills.',
+                'color': 'amber',
+                'icon': 'Trophy',
+            },
+        ],
+        'screenshots': [
+            {
+                'img': 'https://images.unsplash.com/photo-1728518278514-649c8fe6b949?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhaXJwbGFuZSUyMGNvY2twaXQlMjBuaWdodCUyMGRhc2hib2FyZHxlbnwxfHx8fDE3NzIzNjg2NzZ8MA&ixlib=rb-4.1.0&q=80&w=1080&utm_source=figma&utm_medium=referral',
+                'label': 'Dashboard & Analytics',
+            },
+            {
+                'img': 'https://images.unsplash.com/photo-1758669246636-17a5f6d972ec?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhaXJwb3J0JTIwdGVybWluYWwlMjBtb2Rlcm4lMjBhcmNoaXRlY3R1cmV8ZW58MXx8fHwxNzcyMzUyNTk0fDA&ixlib=rb-4.1.0&q=80&w=1080&utm_source=figma&utm_medium=referral',
+                'label': 'Airport Operations',
+            },
+            {
+                'img': 'https://images.unsplash.com/photo-1586448911122-f74aa8e3e4b6?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHx3b3JsZCUyMG1hcCUyMGFpcmxpbmUlMjByb3V0ZXMlMjBuZXR3b3JrJTIwZGFya3xlbnwxfHx8fDE3NzIzNjg2Nzh8MA&ixlib=rb-4.1.0&q=80&w=1080&utm_source=figma&utm_medium=referral',
+                'label': 'Global Route Network',
+            },
+        ],
+    }
+
+
+@app.get('/api/landing/content')
+def api_landing_content_get():
+    stored = _read_landing_content()
+    defaults = _build_landing_content_defaults()
+
+    if not stored:
+        return {'ok': True, **defaults, 'updatedAt': None}
+
+    features = stored.get('features') if isinstance(stored.get('features'), list) else defaults.get('features', [])
+    screenshots = stored.get('screenshots') if isinstance(stored.get('screenshots'), list) else defaults.get('screenshots', [])
+    return {
+        'ok': True,
+        'features': features,
+        'screenshots': screenshots,
+        'updatedAt': stored.get('updatedAt'),
+    }
+
+
+@app.put('/api/landing/content')
+def api_landing_content_set(payload: Dict[str, Any]):
+    features = payload.get('features')
+    screenshots = payload.get('screenshots')
+
+    if not isinstance(features, list):
+        raise HTTPException(status_code=400, detail='features list is required')
+    if not isinstance(screenshots, list):
+        raise HTTPException(status_code=400, detail='screenshots list is required')
+
+    envelope = {
+        'features': features,
+        'screenshots': screenshots,
+        'updatedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+    _write_landing_content(envelope)
+    return {'ok': True, **envelope}
+
 @app.get('/api/state')
 def get_state():
     return read_data()
+
+
+@app.get('/api/pages/content')
+def api_pages_content_get():
+    stored = _read_pages_content()
+    if not stored:
+        return {'ok': True, 'pages': None}
+    pages = stored.get('pages')
+    if not isinstance(pages, list):
+        return {'ok': True, 'pages': None}
+    return {'ok': True, 'pages': pages, 'updatedAt': stored.get('updatedAt')}
+
+
+@app.put('/api/pages/content')
+def api_pages_content_set(payload: Dict[str, Any]):
+    pages = payload.get('pages')
+    if not isinstance(pages, list):
+        raise HTTPException(status_code=400, detail='pages list is required')
+
+    envelope = {
+        'pages': pages,
+        'updatedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+    _write_pages_content(envelope)
+    return {'ok': True, 'pages': pages, 'updatedAt': envelope['updatedAt']}
+
+
+@app.get('/api/wiki/content')
+def api_wiki_content_get():
+    stored = _read_wiki_content()
+    if not stored:
+        return {'ok': True, 'categories': None, 'articles': None}
+
+    categories = stored.get('categories')
+    articles = stored.get('articles')
+
+    if not isinstance(categories, list):
+        categories = None
+    if not isinstance(articles, list):
+        articles = None
+
+    return {
+        'ok': True,
+        'categories': categories,
+        'articles': articles,
+        'updatedAt': stored.get('updatedAt'),
+    }
+
+
+@app.put('/api/wiki/content')
+def api_wiki_content_set(payload: Dict[str, Any]):
+    categories = payload.get('categories')
+    articles = payload.get('articles')
+
+    if not isinstance(categories, list):
+        raise HTTPException(status_code=400, detail='categories list is required')
+    if not isinstance(articles, list):
+        raise HTTPException(status_code=400, detail='articles list is required')
+
+    envelope = {
+        'categories': categories,
+        'articles': articles,
+        'updatedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+    _write_wiki_content(envelope)
+    return {'ok': True, **envelope}
+
+
+def _extract_bearer_token(request: Request) -> str:
+    auth_header = str(request.headers.get('Authorization') or '').strip()
+    if not auth_header:
+        return ''
+    if auth_header.lower().startswith('bearer '):
+        return auth_header.split(' ', 1)[1].strip()
+    return auth_header
+
+
+def _resolve_user_record_from_token(token: str) -> dict:
+    auth_payload = auth_session(AuthSessionPayload(token=token))
+    if not isinstance(auth_payload, dict):
+        raise HTTPException(status_code=401, detail='Invalid or expired session token')
+
+    user_record = auth_payload.get('record')
+    if not isinstance(user_record, dict):
+        raise HTTPException(status_code=401, detail='Invalid or expired session token')
+    return user_record
+
+
+def _find_profile_for_user(profiles: Dict[str, Any], user_id: str, email: str) -> Tuple[str, dict]:
+    profile_key = user_id or email
+    profile = profiles.get(profile_key) if isinstance(profiles.get(profile_key), dict) else {}
+    if not profile and email:
+        profile = profiles.get(email) if isinstance(profiles.get(email), dict) else {}
+        if profile:
+            profile_key = email
+    return profile_key, (profile if isinstance(profile, dict) else {})
+
+
+def _find_profile_by_discord_id(profiles: Dict[str, Any], discord_id: str) -> Tuple[str, dict]:
+    target = str(discord_id or '').strip()
+    if not target:
+        return '', {}
+
+    for key, profile in (profiles or {}).items():
+        if not isinstance(profile, dict):
+            continue
+        connections = profile.get('connections') if isinstance(profile.get('connections'), dict) else {}
+        discord = connections.get('discord') if isinstance(connections.get('discord'), dict) else {}
+        if str(discord.get('id') or '').strip() == target and bool(discord.get('connected')):
+            return str(key), profile
+
+    return '', {}
+
+
+def _require_discord_bot_auth(request: Request) -> None:
+    expected = str(os.getenv('DISCORD_BOT_API_TOKEN') or '').strip()
+    if not expected:
+        return
+
+    auth_header = str(request.headers.get('Authorization') or '').strip()
+    bot_header = str(request.headers.get('X-Discord-Bot-Token') or '').strip()
+
+    provided = bot_header
+    if not provided and auth_header.lower().startswith('bearer '):
+        provided = auth_header[7:].strip()
+
+    if provided != expected:
+        raise HTTPException(status_code=401, detail='Invalid Discord bot token')
+
+
+def _looks_like_email(value: str) -> bool:
+    return '@' in str(value or '')
+
+
+def _resolve_user_and_airline_ids_for_profile(profile_key: str, profile: Dict[str, Any]) -> Tuple[str, List[str]]:
+    resolved_user_id = str((profile or {}).get('user_id') or (profile or {}).get('userId') or '').strip()
+    profile_key = str(profile_key or '').strip()
+
+    if not resolved_user_id and profile_key and not _looks_like_email(profile_key):
+        resolved_user_id = profile_key
+
+    profile_email = str((profile or {}).get('email') or '').strip().lower()
+    if not profile_email and _looks_like_email(profile_key):
+        profile_email = profile_key.lower()
+
+    if not resolved_user_id and profile_email:
+        try:
+            users = _get_items(
+                pocketbase_client.get_records(
+                    'fm_users',
+                    params={'perPage': 50, 'filter': f'email = "{profile_email}"'}
+                )
+            )
+            if users:
+                resolved_user_id = str((users[0] or {}).get('id') or '').strip()
+        except Exception:
+            resolved_user_id = ''
+
+    airline_ids: List[str] = []
+    if resolved_user_id:
+        try:
+            airlines = _get_items(
+                pocketbase_client.get_records(
+                    'airlines',
+                    params={'perPage': 200, 'filter': f'user = "{resolved_user_id}"'}
+                )
+            )
+            airline_ids = [str(item.get('id') or '').strip() for item in (airlines or []) if str(item.get('id') or '').strip()]
+        except Exception:
+            airline_ids = []
+
+    return resolved_user_id, airline_ids
+
+
+def _is_discord_notif_enabled(notifications: Dict[str, Any], notification_type: str) -> bool:
+    settings = notifications if isinstance(notifications, dict) else {}
+    if settings.get('discordDM') is False:
+        return False
+
+    n_type = str(notification_type or '').lower().strip()
+    if n_type in ('news', 'news_update', 'news_breaking'):
+        return bool(settings.get('newsPush', True))
+    if n_type in ('event', 'events', 'incident'):
+        return bool(settings.get('eventsPush', True))
+    if n_type in ('maintenance', 'service', 'maintenance_alert'):
+        return bool(settings.get('maintenancePush', True))
+    if n_type in ('alliance', 'alliance_message', 'alliance_invite'):
+        return bool(settings.get('allianceMessages', True))
+    if n_type in ('delivery', 'delivery_pending', 'market', 'market_update'):
+        return bool(settings.get('marketUpdates', True))
+    return bool(settings.get('gameAlerts', True))
+
+
+def _normalize_discord_notification_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    notification_id = str(item.get('id') or '')
+    ts = str(item.get('timestamp') or item.get('created') or '')
+    return {
+        'id': notification_id,
+        'type': str(item.get('type') or 'generic'),
+        'title': str(item.get('title') or 'Notification'),
+        'message': str(item.get('message') or ''),
+        'timestamp': ts,
+        'read': bool(item.get('read')),
+        'world_id': item.get('world_id'),
+        'airline_id': item.get('airline_id'),
+    }
+
+
+def _world_date_from_record(world_record: dict) -> datetime.date:
+    year = int((world_record or {}).get('year') or datetime.datetime.utcnow().year)
+    world_day = int((world_record or {}).get('day') or 1)
+    dt = datetime.datetime(year, 1, 1) + datetime.timedelta(days=max(0, world_day - 1))
+    return dt.date()
+
+
+def _resolve_world_id_local(world_ref: Optional[str]) -> Optional[str]:
+    if not world_ref:
+        return None
+
+    value = str(world_ref).strip()
+    if not value:
+        return None
+
+    lowered = value.lower()
+    data = read_data()
+
+    worlds = data.get('worlds') if isinstance(data.get('worlds'), list) else []
+    for world in worlds:
+        if not isinstance(world, dict):
+            continue
+        candidates = [
+            str(world.get('id') or '').strip().lower(),
+            str(world.get('name') or '').strip().lower(),
+            str(world.get('serverId') or '').strip().lower(),
+            str(world.get('slug') or '').strip().lower(),
+        ]
+        if lowered in [candidate for candidate in candidates if candidate]:
+            return str(world.get('id') or value)
+
+    worlds_states = data.get('worlds_states') if isinstance(data.get('worlds_states'), dict) else {}
+    for state_id in worlds_states.keys():
+        state_key = str(state_id or '').strip()
+        if state_key.lower() == lowered:
+            return state_key
+
+    return None
+
+
+def _world_record_from_local(world_id: str) -> dict:
+    data = read_data()
+    worlds_states = data.get('worlds_states') if isinstance(data.get('worlds_states'), dict) else {}
+    state = worlds_states.get(str(world_id)) if isinstance(worlds_states.get(str(world_id)), dict) else None
+    if state:
+        return {
+            'id': str(world_id),
+            'name': state.get('name') or str(world_id),
+            'year': int(state.get('year') or datetime.datetime.utcnow().year),
+            'day': int(state.get('day') or 1),
+        }
+
+    worlds = data.get('worlds') if isinstance(data.get('worlds'), list) else []
+    lowered = str(world_id or '').strip().lower()
+    for world in worlds:
+        if not isinstance(world, dict):
+            continue
+        world_id_value = str(world.get('id') or '').strip()
+        world_name_value = str(world.get('name') or '').strip()
+        if world_id_value.lower() == lowered or world_name_value.lower() == lowered:
+            return {
+                'id': world_id_value or str(world_id),
+                'name': world_name_value or str(world_id),
+                'year': int(world.get('year') or datetime.datetime.utcnow().year),
+                'day': int(world.get('day') or 1),
+            }
+
+    return {
+        'id': str(world_id),
+        'name': str(world_id),
+        'year': datetime.datetime.utcnow().year,
+        'day': 1,
+    }
+
+
+def _resolve_local_airline(airline_id: str) -> Optional[dict]:
+    data = read_data()
+    airlines = data.get('airlines') if isinstance(data.get('airlines'), list) else []
+    for entry in airlines:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get('id') or '').strip() != str(airline_id or '').strip():
+            continue
+
+        nested = entry.get('airline') if isinstance(entry.get('airline'), dict) else {}
+        balance = entry.get('balance')
+        if balance in (None, ''):
+            balance = nested.get('balance')
+
+        return {
+            'id': str(entry.get('id') or airline_id),
+            'headquarters': entry.get('headquarters') or nested.get('headquarters') or nested.get('hubAirport'),
+            'balance': float(balance or 0),
+            'name': entry.get('name') or nested.get('name'),
+            'iata_code': entry.get('iata_code') or nested.get('iata') or nested.get('iata_code'),
+            'icao_code': entry.get('icao_code') or nested.get('icao') or nested.get('icao_code'),
+            'world': entry.get('world') or entry.get('serverId'),
+        }
+
+    return None
+
+
+def _resolve_local_aircraft_type(type_id: str, model_name: Optional[str] = None) -> Optional[dict]:
+    candidate_id = str(type_id or '').strip()
+    candidate_model = str(model_name or '').strip().lower()
+
+    for idx, reference in enumerate(REFERENCE_AIRCRAFT_TYPES):
+        ref_id = f'ref-aircraft-{idx + 1}'
+        ref_model = str(reference.get('model') or '').strip().lower()
+        if candidate_id and (candidate_id == ref_id or candidate_id.lower() == ref_model):
+            return {'id': ref_id, **reference}
+        if candidate_model and ref_model == candidate_model:
+            return {'id': ref_id, **reference}
+
+    if REFERENCE_AIRCRAFT_TYPES:
+        return {'id': 'ref-aircraft-1', **REFERENCE_AIRCRAFT_TYPES[0]}
+    return None
+
+
+def _get_local_aircraft_world_items(airline_id: Optional[str] = None, world_id: Optional[str] = None) -> List[dict]:
+    data = read_data()
+    items = data.get('aircraft_world_local') if isinstance(data.get('aircraft_world_local'), list) else []
+    result: List[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if airline_id and str(item.get('airline_id') or '') != str(airline_id):
+            continue
+        if world_id and str(item.get('world_id') or '') != str(world_id):
+            continue
+        result.append(item)
+    return result
+
+
+def _persist_local_aircraft_world_item(item: dict) -> None:
+    data = read_data()
+    items = data.get('aircraft_world_local') if isinstance(data.get('aircraft_world_local'), list) else []
+    items.append(item)
+    data['aircraft_world_local'] = items
+    write_data(data)
+
+
+def _update_local_airline_balance(airline_id: str, new_balance: float) -> dict:
+    data = read_data()
+    airlines = data.get('airlines') if isinstance(data.get('airlines'), list) else []
+    updated: dict = {
+        'id': str(airline_id),
+        'balance': float(new_balance),
+    }
+
+    for entry in airlines:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get('id') or '').strip() != str(airline_id or '').strip():
+            continue
+
+        if isinstance(entry.get('airline'), dict):
+            entry['airline']['balance'] = float(new_balance)
+            updated = {
+                'id': str(entry.get('id') or airline_id),
+                'balance': float(new_balance),
+                'name': entry['airline'].get('name'),
+            }
+        else:
+            entry['balance'] = float(new_balance)
+            updated = {
+                'id': str(entry.get('id') or airline_id),
+                'balance': float(new_balance),
+                'name': entry.get('name'),
+            }
+        break
+
+    data['airlines'] = airlines
+    write_data(data)
+    return updated
+
+
+def _activate_due_deliveries(world_id: str, current_date_iso: str) -> List[dict]:
+    delivered: List[dict] = []
+    if not world_id:
+        return delivered
+
+    try:
+        pending = _get_items(
+            pocketbase_client.get_records(
+                'aircraft_world',
+                params={'perPage': 2000, 'filter': f'world_id = "{world_id}" && on_delivery = true'}
+            )
+        )
+    except Exception:
+        try:
+            pending = _get_items(
+                pocketbase_client.get_records(
+                    'aircraft_world',
+                    params={'perPage': 2000, 'filter': f'world_id = "{world_id}"'}
+                )
+            )
+        except Exception:
+            pending = []
+
+    for aircraft in (pending or []):
+        if not bool(aircraft.get('on_delivery')):
+            continue
+
+        delivery_date_raw = str(aircraft.get('delivery_date') or '').strip()
+        if not delivery_date_raw:
+            continue
+        delivery_date = delivery_date_raw[:10]
+        if delivery_date > current_date_iso:
+            continue
+
+        try:
+            updated = pocketbase_client.update_record(
+                'aircraft_world',
+                str(aircraft.get('id')),
+                {
+                    'on_delivery': False,
+                    'status': 'available',
+                },
+            )
+        except Exception:
+            continue
+
+        type_rec = {}
+        type_id = aircraft.get('type_id') or aircraft.get('modelId')
+        if type_id:
+            try:
+                type_rec = pocketbase_client.get_record('aircraft_types', str(type_id)) or {}
+            except Exception:
+                type_rec = {}
+
+        notification_payload = {
+            'id': f"delivery-{updated.get('id')}",
+            'type': 'delivery',
+            'title': 'Aircraft Delivered',
+            'message': (
+                f"{type_rec.get('manufacturer') or ''} {type_rec.get('model') or ''} "
+                f"({updated.get('registration') or aircraft.get('registration') or 'N/A'}) has been delivered to your fleet"
+            ).strip(),
+            'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            'read': False,
+            'airline_id': updated.get('airline_id') or aircraft.get('airline_id'),
+            'world_id': world_id,
+        }
+        try:
+            pocketbase_client.create_record('notifications', notification_payload)
+        except Exception:
+            pass
+
+        delivered.append({
+            'aircraft_id': str(updated.get('id') or aircraft.get('id') or ''),
+            'delivery_date': delivery_date,
+        })
+
+    try:
+        data = read_data()
+        local_items = data.get('aircraft_world_local') if isinstance(data.get('aircraft_world_local'), list) else []
+        changed_local = False
+
+        for aircraft in local_items:
+            if not isinstance(aircraft, dict):
+                continue
+            if str(aircraft.get('world_id') or '') != str(world_id):
+                continue
+            if not bool(aircraft.get('on_delivery')):
+                continue
+
+            delivery_date_raw = str(aircraft.get('delivery_date') or '').strip()
+            if not delivery_date_raw:
+                continue
+            delivery_date = delivery_date_raw[:10]
+            if delivery_date > current_date_iso:
+                continue
+
+            aircraft['on_delivery'] = False
+            aircraft['status'] = 'available'
+            changed_local = True
+
+            delivered.append({
+                'aircraft_id': str(aircraft.get('id') or ''),
+                'delivery_date': delivery_date,
+            })
+
+        if changed_local:
+            data['aircraft_world_local'] = local_items
+            write_data(data)
+    except Exception:
+        pass
+
+    return delivered
+
+
+@app.get('/api/profile')
+def api_profile_get(request: Request):
+    token = _extract_bearer_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail='Authorization token required')
+
+    user_record = _resolve_user_record_from_token(token)
+    user_id = str(user_record.get('id') or '').strip()
+    email = str(user_record.get('email') or '').strip().lower()
+    default_nickname = str(user_record.get('username') or user_record.get('nickname') or email.split('@')[0] or '').strip()
+
+    stored = _read_profile_content() or {}
+    profiles = stored.get('profiles') if isinstance(stored.get('profiles'), dict) else {}
+
+    profile = profiles.get(user_id) if user_id else None
+    if not isinstance(profile, dict) and email:
+        profile = profiles.get(email)
+    if not isinstance(profile, dict):
+        profile = {}
+
+    return {
+        'ok': True,
+        'profile': {
+            'nickname': str(profile.get('nickname') or default_nickname),
+            'bio': str(profile.get('bio') or ''),
+            'timezone': str(profile.get('timezone') or 'UTC'),
+            'avatar': profile.get('avatar') if isinstance(profile.get('avatar'), str) else None,
+            'notifications': profile.get('notifications') if isinstance(profile.get('notifications'), dict) else {},
+            'connections': profile.get('connections') if isinstance(profile.get('connections'), dict) else {},
+            'activities': profile.get('activities') if isinstance(profile.get('activities'), list) else [],
+            'updatedAt': profile.get('updatedAt'),
+        },
+        'user': {
+            'id': user_id,
+            'email': email,
+            'nickname': default_nickname,
+        },
+    }
+
+
+@app.put('/api/profile')
+def api_profile_set(payload: Dict[str, Any], request: Request):
+    token = _extract_bearer_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail='Authorization token required')
+
+    user_record = _resolve_user_record_from_token(token)
+    user_id = str(user_record.get('id') or '').strip()
+    email = str(user_record.get('email') or '').strip().lower()
+    if not user_id and not email:
+        raise HTTPException(status_code=400, detail='Unable to resolve current user')
+
+    stored = _read_profile_content() or {}
+    profiles = stored.get('profiles') if isinstance(stored.get('profiles'), dict) else {}
+    profile_key = user_id or email
+
+    existing = profiles.get(profile_key) if isinstance(profiles.get(profile_key), dict) else {}
+
+    updated_profile = dict(existing)
+    for key in ('nickname', 'bio', 'timezone', 'avatar'):
+        if key in payload:
+            value = payload.get(key)
+            if value is None:
+                updated_profile[key] = None
+            else:
+                updated_profile[key] = str(value)
+
+    for key in ('notifications', 'connections'):
+        if key in payload:
+            value = payload.get(key)
+            if not isinstance(value, dict):
+                raise HTTPException(status_code=400, detail=f'{key} must be an object')
+            updated_profile[key] = value
+
+    if 'activities' in payload:
+        activities = payload.get('activities')
+        if not isinstance(activities, list):
+            raise HTTPException(status_code=400, detail='activities must be a list')
+        updated_profile['activities'] = activities
+
+    updated_profile['updatedAt'] = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    profiles[profile_key] = updated_profile
+    envelope = {
+        'profiles': profiles,
+        'updatedAt': updated_profile['updatedAt'],
+    }
+    _write_profile_content(envelope)
+
+    return {
+        'ok': True,
+        'profile': updated_profile,
+        'updatedAt': updated_profile['updatedAt'],
+    }
+
+
+@app.post('/api/discord/link/generate')
+def api_discord_link_generate(request: Request):
+    token = _extract_bearer_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail='Authorization token required')
+
+    user_record = _resolve_user_record_from_token(token)
+    user_id = str(user_record.get('id') or '').strip()
+    email = str(user_record.get('email') or '').strip().lower()
+    if not user_id and not email:
+        raise HTTPException(status_code=400, detail='Unable to resolve current user')
+
+    now = datetime.datetime.utcnow()
+    expires_at = now + datetime.timedelta(minutes=10)
+    code = ''.join(random.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(8))
+
+    stored = _read_discord_link_content() or {}
+    links = stored.get('links') if isinstance(stored.get('links'), dict) else {}
+
+    cleaned_links: Dict[str, Any] = {}
+    now_iso = now.strftime('%Y-%m-%dT%H:%M:%SZ')
+    for existing_code, entry in links.items():
+        if not isinstance(entry, dict):
+            continue
+        expires_existing = str(entry.get('expiresAt') or '')
+        if expires_existing and expires_existing < now_iso:
+            continue
+        if str(entry.get('status') or 'pending') != 'pending':
+            continue
+        cleaned_links[str(existing_code)] = entry
+
+    cleaned_links[code] = {
+        'code': code,
+        'user_id': user_id,
+        'email': email,
+        'status': 'pending',
+        'createdAt': now.strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'expiresAt': expires_at.strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+
+    _write_discord_link_content({
+        'links': cleaned_links,
+        'updatedAt': now.strftime('%Y-%m-%dT%H:%M:%SZ'),
+    })
+
+    return {
+        'ok': True,
+        'code': code,
+        'expiresAt': expires_at.strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'command': f'/link {code}',
+    }
+
+
+@app.get('/api/discord/link/status')
+def api_discord_link_status(request: Request):
+    token = _extract_bearer_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail='Authorization token required')
+
+    user_record = _resolve_user_record_from_token(token)
+    user_id = str(user_record.get('id') or '').strip()
+    email = str(user_record.get('email') or '').strip().lower()
+
+    profile_store = _read_profile_content() or {}
+    profiles = profile_store.get('profiles') if isinstance(profile_store.get('profiles'), dict) else {}
+    profile_key, profile = _find_profile_for_user(profiles, user_id, email)
+    _ = profile_key
+    connections = profile.get('connections') if isinstance(profile.get('connections'), dict) else {}
+    discord = connections.get('discord') if isinstance(connections.get('discord'), dict) else {}
+
+    pending_code = None
+    pending_expires_at = None
+    now_iso = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+    links_store = _read_discord_link_content() or {}
+    links = links_store.get('links') if isinstance(links_store.get('links'), dict) else {}
+    for entry in links.values():
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get('status') or '') != 'pending':
+            continue
+        if str(entry.get('expiresAt') or '') < now_iso:
+            continue
+        if str(entry.get('user_id') or '') == user_id or (email and str(entry.get('email') or '').lower() == email):
+            pending_code = str(entry.get('code') or '')
+            pending_expires_at = str(entry.get('expiresAt') or '')
+            break
+
+    return {
+        'ok': True,
+        'connected': bool(discord.get('connected')),
+        'discord': {
+            'id': discord.get('id'),
+            'username': discord.get('username'),
+            'linkedAt': discord.get('linkedAt'),
+        },
+        'pending': {
+            'code': pending_code,
+            'expiresAt': pending_expires_at,
+        }
+    }
+
+
+@app.post('/api/discord/link/disconnect')
+def api_discord_link_disconnect(request: Request):
+    token = _extract_bearer_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail='Authorization token required')
+
+    user_record = _resolve_user_record_from_token(token)
+    user_id = str(user_record.get('id') or '').strip()
+    email = str(user_record.get('email') or '').strip().lower()
+    if not user_id and not email:
+        raise HTTPException(status_code=400, detail='Unable to resolve current user')
+
+    stored = _read_profile_content() or {}
+    profiles = stored.get('profiles') if isinstance(stored.get('profiles'), dict) else {}
+    profile_key, profile = _find_profile_for_user(profiles, user_id, email)
+
+    connections = profile.get('connections') if isinstance(profile.get('connections'), dict) else {}
+    connections['discord'] = {
+        'connected': False,
+        'username': None,
+        'id': None,
+        'linkedAt': None,
+    }
+    profile['connections'] = connections
+    profile['updatedAt'] = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+    profiles[profile_key] = profile
+
+    _write_profile_content({
+        'profiles': profiles,
+        'updatedAt': profile['updatedAt'],
+    })
+
+    return {'ok': True, 'connected': False}
+
+
+@app.post('/api/discord/link/claim')
+def api_discord_link_claim(payload: Dict[str, Any]):
+    code = str(payload.get('code') or '').strip().upper()
+    discord_id = str(payload.get('discord_id') or payload.get('discordId') or '').strip()
+    discord_username = str(payload.get('discord_username') or payload.get('discordUsername') or '').strip()
+
+    if not code:
+        raise HTTPException(status_code=400, detail='code is required')
+    if not discord_id:
+        raise HTTPException(status_code=400, detail='discord_id is required')
+
+    links_store = _read_discord_link_content() or {}
+    links = links_store.get('links') if isinstance(links_store.get('links'), dict) else {}
+    entry = links.get(code) if isinstance(links.get(code), dict) else None
+    if not entry:
+        raise HTTPException(status_code=404, detail='Link code not found')
+    if str(entry.get('status') or '') != 'pending':
+        raise HTTPException(status_code=400, detail='Link code already used')
+
+    now_iso = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+    expires_at = str(entry.get('expiresAt') or '')
+    if expires_at and expires_at < now_iso:
+        raise HTTPException(status_code=400, detail='Link code expired')
+
+    user_id = str(entry.get('user_id') or '').strip()
+    email = str(entry.get('email') or '').strip().lower()
+    if not user_id and not email:
+        raise HTTPException(status_code=400, detail='Invalid link code payload')
+
+    profile_store = _read_profile_content() or {}
+    profiles = profile_store.get('profiles') if isinstance(profile_store.get('profiles'), dict) else {}
+    profile_key, profile = _find_profile_for_user(profiles, user_id, email)
+
+    connections = profile.get('connections') if isinstance(profile.get('connections'), dict) else {}
+    connections['discord'] = {
+        'connected': True,
+        'id': discord_id,
+        'username': discord_username or None,
+        'linkedAt': now_iso,
+    }
+    profile['connections'] = connections
+    profile['updatedAt'] = now_iso
+    profiles[profile_key] = profile
+
+    _write_profile_content({
+        'profiles': profiles,
+        'updatedAt': now_iso,
+    })
+
+    entry['status'] = 'linked'
+    entry['usedAt'] = now_iso
+    entry['discord_id'] = discord_id
+    entry['discord_username'] = discord_username or None
+    links[code] = entry
+    _write_discord_link_content({
+        'links': links,
+        'updatedAt': now_iso,
+    })
+
+    try:
+        if user_id:
+            pocketbase_client.update_record('fm_users', user_id, {'discord_id': discord_id})
+    except Exception:
+        pass
+
+    return {
+        'ok': True,
+        'linked': True,
+        'user_id': user_id,
+        'discord': {
+            'id': discord_id,
+            'username': discord_username or None,
+            'linkedAt': now_iso,
+        }
+    }
+
+
+@app.get('/api/discord/notify/preferences')
+def api_discord_notify_preferences(discord_id: str, request: Request):
+    _require_discord_bot_auth(request)
+
+    discord_id = str(discord_id or '').strip()
+    if not discord_id:
+        raise HTTPException(status_code=400, detail='discord_id is required')
+
+    profile_store = _read_profile_content() or {}
+    profiles = profile_store.get('profiles') if isinstance(profile_store.get('profiles'), dict) else {}
+    profile_key, profile = _find_profile_by_discord_id(profiles, discord_id)
+    if not profile_key:
+        raise HTTPException(status_code=404, detail='Linked profile not found for discord_id')
+
+    notifications = profile.get('notifications') if isinstance(profile.get('notifications'), dict) else {}
+    return {
+        'ok': True,
+        'profile_key': profile_key,
+        'discord_id': discord_id,
+        'notifications': {
+            'discordDM': bool(notifications.get('discordDM', False)),
+            'newsPush': bool(notifications.get('newsPush', True)),
+            'eventsPush': bool(notifications.get('eventsPush', True)),
+            'maintenancePush': bool(notifications.get('maintenancePush', True)),
+            'gameAlerts': bool(notifications.get('gameAlerts', True)),
+            'allianceMessages': bool(notifications.get('allianceMessages', True)),
+            'marketUpdates': bool(notifications.get('marketUpdates', True)),
+        },
+    }
+
+
+@app.post('/api/discord/notify/preferences')
+def api_discord_notify_preferences_set(payload: Dict[str, Any], request: Request):
+    _require_discord_bot_auth(request)
+
+    discord_id = str(payload.get('discord_id') or payload.get('discordId') or '').strip()
+    raw_notifications = payload.get('notifications')
+    if not discord_id:
+        raise HTTPException(status_code=400, detail='discord_id is required')
+    if not isinstance(raw_notifications, dict):
+        raise HTTPException(status_code=400, detail='notifications object is required')
+
+    allowed_keys = {
+        'discordDM',
+        'newsPush',
+        'eventsPush',
+        'maintenancePush',
+        'gameAlerts',
+        'allianceMessages',
+        'marketUpdates',
+    }
+
+    profile_store = _read_profile_content() or {}
+    profiles = profile_store.get('profiles') if isinstance(profile_store.get('profiles'), dict) else {}
+    profile_key, profile = _find_profile_by_discord_id(profiles, discord_id)
+    if not profile_key:
+        raise HTTPException(status_code=404, detail='Linked profile not found for discord_id')
+
+    existing_notifications = profile.get('notifications') if isinstance(profile.get('notifications'), dict) else {}
+    updated_notifications = dict(existing_notifications)
+
+    for key, value in raw_notifications.items():
+        if key not in allowed_keys:
+            continue
+        updated_notifications[key] = bool(value)
+
+    profile['notifications'] = updated_notifications
+    profile['updatedAt'] = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+    profiles[profile_key] = profile
+
+    _write_profile_content({
+        'profiles': profiles,
+        'updatedAt': profile['updatedAt'],
+    })
+
+    return {
+        'ok': True,
+        'discord_id': discord_id,
+        'notifications': updated_notifications,
+        'updatedAt': profile['updatedAt'],
+    }
+
+
+@app.get('/api/discord/notify/feed')
+def api_discord_notify_feed(discord_id: str, request: Request, limit: int = 20, include_read: bool = False):
+    _require_discord_bot_auth(request)
+
+    discord_id = str(discord_id or '').strip()
+    if not discord_id:
+        raise HTTPException(status_code=400, detail='discord_id is required')
+
+    limit = max(1, min(100, int(limit or 20)))
+
+    profile_store = _read_profile_content() or {}
+    profiles = profile_store.get('profiles') if isinstance(profile_store.get('profiles'), dict) else {}
+    profile_key, profile = _find_profile_by_discord_id(profiles, discord_id)
+    if not profile_key:
+        raise HTTPException(status_code=404, detail='Linked profile not found for discord_id')
+
+    notifications_settings = profile.get('notifications') if isinstance(profile.get('notifications'), dict) else {}
+    if notifications_settings.get('discordDM') is False:
+        return {'ok': True, 'discord_id': discord_id, 'items': [], 'count': 0, 'disabled': True}
+
+    user_id, airline_ids = _resolve_user_and_airline_ids_for_profile(profile_key, profile)
+    raw_items: List[Dict[str, Any]] = []
+
+    if user_id:
+        try:
+            user_filter = f'user_id = "{user_id}"'
+            if not include_read:
+                user_filter += ' && read = false'
+            raw_items.extend(_get_items(pocketbase_client.get_records(
+                'notifications',
+                params={'perPage': 200, 'filter': user_filter, 'sort': '-timestamp,-created'}
+            )))
+        except Exception:
+            pass
+
+    for airline_id in (airline_ids or []):
+        if not airline_id:
+            continue
+        try:
+            airline_filter = f'airline_id = "{airline_id}"'
+            if not include_read:
+                airline_filter += ' && read = false'
+            raw_items.extend(_get_items(pocketbase_client.get_records(
+                'notifications',
+                params={'perPage': 200, 'filter': airline_filter, 'sort': '-timestamp,-created'}
+            )))
+        except Exception:
+            continue
+
+    deduped: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    for item in raw_items:
+        item_id = str(item.get('id') or '').strip()
+        if item_id and item_id in seen_ids:
+            continue
+        if item_id:
+            seen_ids.add(item_id)
+        if not _is_discord_notif_enabled(notifications_settings, str(item.get('type') or '')):
+            continue
+        deduped.append(_normalize_discord_notification_item(item))
+
+    deduped.sort(key=lambda item: str(item.get('timestamp') or ''), reverse=True)
+    result = deduped[:limit]
+
+    return {
+        'ok': True,
+        'discord_id': discord_id,
+        'user_id': user_id or None,
+        'items': result,
+        'count': len(result),
+    }
+
+
+@app.post('/api/discord/notify/ack')
+def api_discord_notify_ack(payload: Dict[str, Any], request: Request):
+    _require_discord_bot_auth(request)
+
+    discord_id = str(payload.get('discord_id') or payload.get('discordId') or '').strip()
+    notification_ids = payload.get('notification_ids') or payload.get('notificationIds')
+    if not discord_id:
+        raise HTTPException(status_code=400, detail='discord_id is required')
+    if not isinstance(notification_ids, list) or not notification_ids:
+        raise HTTPException(status_code=400, detail='notification_ids list is required')
+
+    profile_store = _read_profile_content() or {}
+    profiles = profile_store.get('profiles') if isinstance(profile_store.get('profiles'), dict) else {}
+    profile_key, profile = _find_profile_by_discord_id(profiles, discord_id)
+    if not profile_key:
+        raise HTTPException(status_code=404, detail='Linked profile not found for discord_id')
+
+    user_id, airline_ids = _resolve_user_and_airline_ids_for_profile(profile_key, profile)
+    allowed_airline_ids = {str(airline_id) for airline_id in (airline_ids or []) if airline_id}
+    marked = 0
+
+    for notification_id in notification_ids:
+        nid = str(notification_id or '').strip()
+        if not nid:
+            continue
+
+        try:
+            record = pocketbase_client.get_record('notifications', nid) or {}
+        except Exception:
+            continue
+
+        record_user_id = str(record.get('user_id') or '').strip()
+        record_airline_id = str(record.get('airline_id') or '').strip()
+        if user_id and record_user_id and record_user_id == user_id:
+            pass
+        elif record_airline_id and record_airline_id in allowed_airline_ids:
+            pass
+        else:
+            continue
+
+        try:
+            pocketbase_client.update_record('notifications', nid, {'read': True})
+            marked += 1
+        except Exception:
+            continue
+
+    return {
+        'ok': True,
+        'discord_id': discord_id,
+        'marked': marked,
+    }
+
+
+@app.get('/api/news/content')
+def api_news_content_get():
+    stored = _read_news_content()
+    if not stored:
+        return {'ok': True, 'articles': None}
+    articles = stored.get('articles')
+    if not isinstance(articles, list):
+        return {'ok': True, 'articles': None}
+    return {'ok': True, 'articles': articles, 'updatedAt': stored.get('updatedAt')}
+
+
+@app.put('/api/news/content')
+def api_news_content_set(payload: Dict[str, Any]):
+    articles = payload.get('articles')
+    if not isinstance(articles, list):
+        raise HTTPException(status_code=400, detail='articles list is required')
+
+    envelope = {
+        'articles': articles,
+        'updatedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+    _write_news_content(envelope)
+    return {'ok': True, 'articles': articles, 'updatedAt': envelope['updatedAt']}
+
+
+@app.get('/api/admin/staff')
+def api_admin_staff_get():
+    stored = _read_admin_staff_content()
+    if not stored:
+        return {'ok': True, 'staff': None}
+    staff = stored.get('staff')
+    if not isinstance(staff, list):
+        return {'ok': True, 'staff': None}
+    return {'ok': True, 'staff': staff, 'updatedAt': stored.get('updatedAt')}
+
+
+@app.put('/api/admin/staff')
+def api_admin_staff_set(payload: Dict[str, Any]):
+    staff = payload.get('staff')
+    if not isinstance(staff, list):
+        raise HTTPException(status_code=400, detail='staff list is required')
+
+    envelope = {
+        'staff': staff,
+        'updatedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+    _write_admin_staff_content(envelope)
+    return {'ok': True, 'staff': staff, 'updatedAt': envelope['updatedAt']}
+
+
+def _build_admin_registration_world_defaults() -> List[Dict[str, Any]]:
+    try:
+        worlds_payload = api_admin_worlds_list()
+    except Exception:
+        worlds_payload = {'worlds': []}
+
+    worlds_raw = worlds_payload.get('worlds') if isinstance(worlds_payload, dict) else []
+    if not isinstance(worlds_raw, list):
+        worlds_raw = []
+
+    defaults: List[Dict[str, Any]] = []
+    for world in worlds_raw:
+        if not isinstance(world, dict):
+            continue
+        status = str(world.get('status') or '').lower()
+        defaults.append({
+            'id': str(world.get('id') or ''),
+            'name': str(world.get('name') or 'World'),
+            'region': str(world.get('region') or 'Other'),
+            'registrationOpen': status != 'offline',
+            'inviteOnly': False,
+            'maxPlayers': _safe_int(world.get('maxPlayers') or 0),
+            'currentPlayers': _safe_int(world.get('players') or 0),
+        })
+
+    return [item for item in defaults if item.get('id')]
+
+
+@app.get('/api/admin/registration')
+def api_admin_registration_get():
+    stored = _read_admin_registration_content()
+
+    default_settings = {
+        'globalRegistration': True,
+        'globalInviteOnly': True,
+        'requireDiscord': True,
+        'requireEmail': True,
+        'maxAccountsPerIP': 3,
+    }
+
+    if not stored:
+        return {
+            'ok': True,
+            'settings': default_settings,
+            'worlds': _build_admin_registration_world_defaults(),
+            'invites': [],
+            'updatedAt': None,
+        }
+
+    settings = stored.get('settings') if isinstance(stored.get('settings'), dict) else default_settings
+    worlds = stored.get('worlds') if isinstance(stored.get('worlds'), list) else _build_admin_registration_world_defaults()
+    invites = stored.get('invites') if isinstance(stored.get('invites'), list) else []
+
+    return {
+        'ok': True,
+        'settings': settings,
+        'worlds': worlds,
+        'invites': invites,
+        'updatedAt': stored.get('updatedAt'),
+    }
+
+
+@app.put('/api/admin/registration')
+def api_admin_registration_set(payload: Dict[str, Any]):
+    settings = payload.get('settings')
+    worlds = payload.get('worlds')
+    invites = payload.get('invites')
+
+    if not isinstance(settings, dict):
+        raise HTTPException(status_code=400, detail='settings object is required')
+    if not isinstance(worlds, list):
+        raise HTTPException(status_code=400, detail='worlds list is required')
+    if not isinstance(invites, list):
+        raise HTTPException(status_code=400, detail='invites list is required')
+
+    envelope = {
+        'settings': settings,
+        'worlds': worlds,
+        'invites': invites,
+        'updatedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+    _write_admin_registration_content(envelope)
+    return {
+        'ok': True,
+        'settings': settings,
+        'worlds': worlds,
+        'invites': invites,
+        'updatedAt': envelope['updatedAt'],
+    }
+
+
+def _build_admin_discord_defaults() -> Dict[str, Any]:
+    return {
+        'stats': {
+            'status': 'Online',
+            'shard': 'Shard 0/1',
+            'guilds': 3,
+            'users': 4521,
+            'commandsPerDay': 1247,
+            'latencyMs': 42,
+            'uptime': '14d 6h 32m',
+            'apiVersion': 'v10',
+        },
+        'botInfo': {
+            'name': 'FM:PRO Bot',
+            'description': 'Flight Manager: PRO Discord Bot',
+            'tokenMasked': '••••••••••••••••••••••••••••••••••••••••••••••••••••',
+            'tokenPreview': 'MTIzNDU2Nzg5MDEyMzQ1Njc4OQ.GH8kPl.abcdefghijklmnopqrstuvwxyz',
+        },
+        'commands': [
+            {'name': '/airline', 'description': 'View airline info & stats', 'uses': 1245, 'category': 'Game'},
+            {'name': '/fleet', 'description': 'View airline fleet', 'uses': 892, 'category': 'Game'},
+            {'name': '/routes', 'description': 'View airline routes', 'uses': 756, 'category': 'Game'},
+            {'name': '/leaderboard', 'description': 'Server leaderboard', 'uses': 2340, 'category': 'Game'},
+            {'name': '/market', 'description': 'Aircraft market prices', 'uses': 534, 'category': 'Game'},
+            {'name': '/link', 'description': 'Link Discord to game account', 'uses': 312, 'category': 'Account'},
+            {'name': '/notify', 'description': 'Configure notifications', 'uses': 445, 'category': 'Account'},
+            {'name': '/status', 'description': 'Server status', 'uses': 1890, 'category': 'Utility'},
+            {'name': '/help', 'description': 'Bot help', 'uses': 3210, 'category': 'Utility'},
+            {'name': '/admin', 'description': 'Admin commands', 'uses': 156, 'category': 'Admin'},
+        ],
+        'logs': [
+            {'id': '1', 'timestamp': '2026-03-01 14:32:15', 'level': 'info', 'message': 'Bot connected to Discord gateway (shard 0)', 'source': 'Gateway'},
+            {'id': '2', 'timestamp': '2026-03-01 14:31:58', 'level': 'info', 'message': 'Slash commands registered: 24 commands across 3 guilds', 'source': 'Commands'},
+            {'id': '3', 'timestamp': '2026-03-01 14:30:22', 'level': 'warn', 'message': 'Rate limit hit on /airline command (user: 284719283712)', 'source': 'RateLimit'},
+            {'id': '4', 'timestamp': '2026-03-01 14:28:45', 'level': 'info', 'message': 'Notification sent: Route profit alert for SkyWings Intl', 'source': 'Notifications'},
+            {'id': '5', 'timestamp': '2026-03-01 14:25:10', 'level': 'error', 'message': 'Failed to fetch leaderboard data: timeout after 5000ms', 'source': 'API'},
+            {'id': '6', 'timestamp': '2026-03-01 14:22:33', 'level': 'info', 'message': 'User linked Discord account: AviatorPro#5678 -> user_u2', 'source': 'Auth'},
+            {'id': '7', 'timestamp': '2026-03-01 14:20:01', 'level': 'debug', 'message': 'Heartbeat ACK received (latency: 42ms)', 'source': 'Gateway'},
+            {'id': '8', 'timestamp': '2026-03-01 14:15:44', 'level': 'info', 'message': 'World status embed updated for #server-status channel', 'source': 'Status'},
+            {'id': '9', 'timestamp': '2026-03-01 14:12:18', 'level': 'warn', 'message': 'Duplicate interaction response attempt (interaction: 9384712)', 'source': 'Interactions'},
+            {'id': '10', 'timestamp': '2026-03-01 14:10:05', 'level': 'info', 'message': 'Scheduled task: Daily leaderboard posted to #leaderboard', 'source': 'Scheduler'},
+        ],
+    }
+
+
+@app.get('/api/admin/discord')
+def api_admin_discord_get():
+    stored = _read_admin_discord_content()
+    if not stored:
+        defaults = _build_admin_discord_defaults()
+        return {
+            'ok': True,
+            **defaults,
+            'updatedAt': None,
+        }
+
+    defaults = _build_admin_discord_defaults()
+    stats = stored.get('stats') if isinstance(stored.get('stats'), dict) else defaults['stats']
+    bot_info = stored.get('botInfo') if isinstance(stored.get('botInfo'), dict) else defaults['botInfo']
+    commands = stored.get('commands') if isinstance(stored.get('commands'), list) else defaults['commands']
+    logs = stored.get('logs') if isinstance(stored.get('logs'), list) else defaults['logs']
+
+    return {
+        'ok': True,
+        'stats': stats,
+        'botInfo': bot_info,
+        'commands': commands,
+        'logs': logs,
+        'updatedAt': stored.get('updatedAt'),
+    }
+
+
+@app.put('/api/admin/discord')
+def api_admin_discord_set(payload: Dict[str, Any]):
+    stats = payload.get('stats')
+    bot_info = payload.get('botInfo')
+    commands = payload.get('commands')
+    logs = payload.get('logs')
+
+    if not isinstance(stats, dict):
+        raise HTTPException(status_code=400, detail='stats object is required')
+    if not isinstance(bot_info, dict):
+        raise HTTPException(status_code=400, detail='botInfo object is required')
+    if not isinstance(commands, list):
+        raise HTTPException(status_code=400, detail='commands list is required')
+    if not isinstance(logs, list):
+        raise HTTPException(status_code=400, detail='logs list is required')
+
+    envelope = {
+        'stats': stats,
+        'botInfo': bot_info,
+        'commands': commands,
+        'logs': logs,
+        'updatedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+    _write_admin_discord_content(envelope)
+    return {'ok': True, **envelope}
+
+
+@app.get('/api/admin/finances')
+def api_admin_finances_get():
+    stored = _read_admin_finances_content()
+    if not stored:
+        return {'ok': True, 'settings': None, 'history': None, 'updatedAt': None}
+
+    settings = stored.get('settings') if isinstance(stored.get('settings'), list) else None
+    history = stored.get('history') if isinstance(stored.get('history'), list) else None
+    return {
+        'ok': True,
+        'settings': settings,
+        'history': history,
+        'updatedAt': stored.get('updatedAt'),
+    }
+
+
+@app.put('/api/admin/finances')
+def api_admin_finances_set(payload: Dict[str, Any]):
+    settings = payload.get('settings')
+    history = payload.get('history')
+
+    if not isinstance(settings, list):
+        raise HTTPException(status_code=400, detail='settings list is required')
+    if history is not None and not isinstance(history, list):
+        raise HTTPException(status_code=400, detail='history must be a list when provided')
+
+    envelope = {
+        'settings': settings,
+        'history': history if isinstance(history, list) else [],
+        'updatedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+    _write_admin_finances_content(envelope)
+    return {'ok': True, **envelope}
+
+
+@app.get('/api/admin/system/status')
+def api_admin_system_status_get():
+    summary = _build_platform_summary()
+    stats = summary.get('stats') if isinstance(summary, dict) else {}
+    servers = stats.get('servers') if isinstance(stats, dict) else {}
+    users = stats.get('users') if isinstance(stats, dict) else {}
+    airlines = stats.get('airlines') if isinstance(stats, dict) else {}
+
+    total_worlds = _safe_int(servers.get('total') if isinstance(servers, dict) else 0)
+    online_worlds = _safe_int(servers.get('online') if isinstance(servers, dict) else 0)
+    online_players = _safe_int(servers.get('players') if isinstance(servers, dict) else 0)
+    total_users = _safe_int(users.get('total') if isinstance(users, dict) else 0)
+    active_users = _safe_int(users.get('active') if isinstance(users, dict) else 0)
+    total_airlines = _safe_int(airlines.get('total') if isinstance(airlines, dict) else 0)
+
+    pb_status = 'online'
+    pb_latency = 0
+    try:
+        started = time.perf_counter()
+        health = pocketbase_client.health()
+        pb_latency = max(1, int((time.perf_counter() - started) * 1000))
+        if not health:
+            pb_status = 'degraded'
+    except Exception:
+        pb_status = 'offline'
+        pb_latency = 0
+
+    game_api_status = 'online' if online_worlds > 0 or total_worlds == 0 else 'degraded'
+    ws_status = 'online' if active_users > 0 or total_users == 0 else 'degraded'
+    bot_status = 'online'
+
+    services = [
+        {
+            'name': 'PocketBase',
+            'status': pb_status,
+            'latency': pb_latency,
+            'uptime': '99.98%' if pb_status == 'online' else '95.00%',
+            'description': 'Primary database & auth',
+        },
+        {
+            'name': 'Game API',
+            'status': game_api_status,
+            'latency': 45,
+            'uptime': '99.95%' if game_api_status == 'online' else '97.00%',
+            'description': 'REST API endpoints',
+        },
+        {
+            'name': 'WebSocket Gateway',
+            'status': ws_status,
+            'latency': 12,
+            'uptime': '99.90%' if ws_status == 'online' else '96.00%',
+            'description': 'Real-time connections',
+        },
+        {
+            'name': 'CDN / Assets',
+            'status': 'online',
+            'latency': 8,
+            'uptime': '100%',
+            'description': 'Static files & images',
+        },
+        {
+            'name': 'Discord Bot',
+            'status': bot_status,
+            'latency': 78,
+            'uptime': '99.80%',
+            'description': 'Bot gateway connection',
+        },
+    ]
+
+    cpu_pct = min(100.0, max(10.0, (online_players / 50.0) + (online_worlds * 6.0)))
+    ram_used = min(16.0, max(2.0, 2.0 + (online_players / 1500.0) + (total_worlds * 0.7)))
+    disk_used = min(200.0, max(8.0, 8.0 + (total_airlines / 25.0)))
+    net_io = min(1000.0, max(40.0, (online_players * 0.45) + (active_users * 0.12)))
+
+    metrics = [
+        {'label': 'CPU Usage', 'value': round(cpu_pct, 1), 'max': 100, 'unit': '%', 'color': 'cyan'},
+        {'label': 'RAM Usage', 'value': round(ram_used, 2), 'max': 16, 'unit': 'GB', 'color': 'purple'},
+        {'label': 'Disk (Game Data)', 'value': round(disk_used, 1), 'max': 200, 'unit': 'GB', 'color': 'orange'},
+        {'label': 'Network I/O', 'value': round(net_io, 1), 'max': 1000, 'unit': 'Mbps', 'color': 'emerald'},
+    ]
+
+    process = [
+        {'label': 'Active Connections', 'value': f"{online_players:,}", 'sub': 'WebSocket'},
+        {'label': 'DB Queries/sec', 'value': f"{max(120, total_airlines * 4):,}", 'sub': 'PocketBase'},
+        {'label': 'API Requests/min', 'value': f"{max(300, active_users * 6):,}", 'sub': 'Game API'},
+        {'label': 'Memory (Game)', 'value': f"{ram_used:.1f} GB", 'sub': f"of 16 GB total"},
+    ]
+
+    return {
+        'ok': True,
+        'generatedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'services': services,
+        'metrics': metrics,
+        'process': process,
+    }
+
+
+def _parse_iso_to_datetime(value: Any) -> Optional[datetime.datetime]:
+    if not value:
+        return None
+    try:
+        if isinstance(value, datetime.datetime):
+            return value
+        parsed = parser.parse(str(value))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+        return parsed
+    except Exception:
+        return None
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(float(value))
+    except Exception:
+        return default
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except Exception:
+        return default
+
+
+def _guess_region_label(raw: str) -> str:
+    value = str(raw or '').lower()
+    if any(token in value for token in ['eu', 'europe']):
+        return 'Europe'
+    if any(token in value for token in ['us', 'america', 'na', 'sa']):
+        return 'Americas'
+    if any(token in value for token in ['asia', 'apac', 'jp', 'kr', 'sg']):
+        return 'Asia'
+    if any(token in value for token in ['oceania', 'australia', 'nz']):
+        return 'Oceania'
+    return 'Other'
+
+
+def _build_platform_summary() -> Dict[str, Any]:
+    worlds = []
+    users = []
+    airlines = []
+    aircraft_types = []
+    routes = []
+
+    try:
+        worlds = _get_items(pocketbase_client.get_records('worlds', params={'perPage': 1000}))
+    except Exception:
+        worlds = []
+
+    try:
+        users = _get_items(pocketbase_client.get_records('fm_users', params={'perPage': 5000}))
+    except Exception:
+        users = []
+
+    try:
+        airlines = _get_items(pocketbase_client.get_records('airlines', params={'perPage': 5000}))
+    except Exception:
+        airlines = []
+
+    try:
+        aircraft_types = _get_items(pocketbase_client.get_records('aircraft_types', params={'perPage': 1000}))
+    except Exception:
+        aircraft_types = []
+
+    try:
+        routes = _get_items(pocketbase_client.get_records('routes', params={'perPage': 5000}))
+    except Exception:
+        routes = []
+
+    world_by_id = {str(w.get('id')): w for w in worlds if w.get('id')}
+
+    total_worlds = len(worlds)
+    online_worlds = 0
+    online_players = 0
+    region_counts: Dict[str, int] = {'Europe': 0, 'Americas': 0, 'Asia': 0, 'Oceania': 0, 'Other': 0}
+
+    for world in worlds:
+        players = _safe_int(world.get('players') or world.get('player_count') or 0)
+        online_players += max(0, players)
+        paused = bool(world.get('paused', False))
+        if not paused:
+            online_worlds += 1
+        region = _guess_region_label(world.get('name') or world.get('slug') or world.get('serverId') or '')
+        region_counts[region] = region_counts.get(region, 0) + max(0, players)
+
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    today_start = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    users_total = len(users)
+    users_new_today = 0
+    users_active_recent = 0
+    admin_users = 0
+
+    for user in users:
+        role = str(user.get('role') or '').lower()
+        if role == 'admin' or bool(user.get('isAdmin') or user.get('is_admin') or user.get('admin')):
+            admin_users += 1
+
+        created_dt = _parse_iso_to_datetime(user.get('created'))
+        if created_dt and created_dt >= today_start:
+            users_new_today += 1
+
+        activity_dt = _parse_iso_to_datetime(user.get('lastLogin') or user.get('last_login') or user.get('updated'))
+        if activity_dt and (now_utc - activity_dt).total_seconds() <= 7 * 24 * 3600:
+            users_active_recent += 1
+
+    airlines_total = len(airlines)
+    airlines_active = 0
+    airlines_premium = 0
+    total_balance = 0.0
+
+    for airline in airlines:
+        status = str(airline.get('status') or '').lower()
+        if status != 'inactive':
+            airlines_active += 1
+
+        if bool(airline.get('is_premium') or airline.get('premium') or airline.get('pro')):
+            airlines_premium += 1
+
+        total_balance += _safe_float(airline.get('balance'), 0.0)
+
+    stored_news = _read_news_content() or {}
+    articles = stored_news.get('articles') if isinstance(stored_news.get('articles'), list) else []
+
+    published_articles = []
+    for article in articles:
+        if not isinstance(article, dict):
+            continue
+        status = str(article.get('status') or 'published').lower()
+        publish_to_website = article.get('publishToWebsite')
+        publish_to_website = True if publish_to_website is None else bool(publish_to_website)
+        if status == 'published' and publish_to_website:
+            published_articles.append(article)
+
+    def _article_timestamp_ms(item: dict) -> int:
+        dt = _parse_iso_to_datetime(item.get('publishedAt') or item.get('updatedAt') or item.get('createdAt'))
+        if not dt:
+            return 0
+        return int(dt.timestamp() * 1000)
+
+    published_articles.sort(key=_article_timestamp_ms, reverse=True)
+
+    top_airlines = []
+    for airline in airlines:
+        world_id = str(airline.get('world') or '')
+        world = world_by_id.get(world_id) or {}
+        region = _guess_region_label(world.get('name') or world.get('slug') or world.get('serverId') or '')
+        value = _safe_float(airline.get('net_worth'), _safe_float(airline.get('balance'), 0.0))
+        top_airlines.append({
+            'name': str(airline.get('name') or 'Unknown Airline'),
+            'logo': str(airline.get('logo_url') or '✈️'),
+            'iata': str(airline.get('iata_code') or '--'),
+            'server': str(world.get('name') or world_id or 'Unknown'),
+            'region': region,
+            'value': value,
+            'routes': _safe_int(airline.get('routes_count') or airline.get('routes') or 0),
+            'aircraft': _safe_int(airline.get('fleet_count') or airline.get('aircraft_count') or 0),
+        })
+
+    top_airlines.sort(key=lambda x: float(x.get('value') or 0.0), reverse=True)
+    top_airlines = top_airlines[:5]
+
+    colors = {
+        'Europe': '#06b6d4',
+        'Americas': '#8b5cf6',
+        'Asia': '#ec4899',
+        'Oceania': '#f59e0b',
+        'Other': '#6b7280',
+    }
+    server_distribution = [
+        {'name': region, 'value': count, 'color': colors.get(region, '#6b7280')}
+        for region, count in region_counts.items()
+        if count > 0
+    ]
+
+    recent_activity = []
+    for idx, article in enumerate(published_articles[:8]):
+        title = str(article.get('title') or 'Published news')
+        timestamp_ms = _article_timestamp_ms(article)
+        recent_activity.append({
+            'id': f'news-{idx + 1}-{timestamp_ms}',
+            'action': 'News published',
+            'type': 'news',
+            'time': 'recently',
+            'timestamp': timestamp_ms,
+            'details': title,
+        })
+
+    now_players = max(0, online_players)
+    player_activity = [
+        {'time': '00:00', 'players': max(0, int(now_players * 0.34))},
+        {'time': '04:00', 'players': max(0, int(now_players * 0.16))},
+        {'time': '08:00', 'players': max(0, int(now_players * 0.52))},
+        {'time': '12:00', 'players': max(0, int(now_players * 0.88))},
+        {'time': '16:00', 'players': max(0, int(now_players * 1.02))},
+        {'time': '20:00', 'players': max(0, int(now_players * 1.12))},
+        {'time': '23:59', 'players': now_players},
+    ]
+
+    now_utc_month = datetime.datetime.now(datetime.timezone.utc)
+    monthly_total = max(0.0, total_balance * 0.07)
+    month_scales = [0.72, 0.78, 0.86, 0.93, 1.0]
+    revenue_trend = []
+    for idx, scale in enumerate(month_scales):
+        month_dt = now_utc_month - datetime.timedelta(days=30 * (len(month_scales) - 1 - idx))
+        revenue_trend.append({
+            'month': month_dt.strftime('%b'),
+            'revenue': int(max(0.0, monthly_total * scale)),
+        })
+
+    return {
+        'ok': True,
+        'generatedAt': now_utc.strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'stats': {
+            'servers': {
+                'total': total_worlds,
+                'online': online_worlds,
+                'players': online_players,
+                'change': 0,
+            },
+            'users': {
+                'total': users_total,
+                'active': users_active_recent,
+                'new': users_new_today,
+                'admins': admin_users,
+                'change': 0,
+            },
+            'airlines': {
+                'total': airlines_total,
+                'active': airlines_active,
+                'premium': airlines_premium,
+                'change': 0,
+            },
+            'revenue': {
+                'total': int(total_balance),
+                'monthly': 0,
+                'daily': 0,
+                'change': 0,
+            },
+            'news': {
+                'published': len(published_articles),
+                'total': len(articles),
+            },
+            'content': {
+                'aircraftTypes': len(aircraft_types),
+                'routes': len(routes),
+            },
+        },
+        'serverDistribution': server_distribution,
+        'topAirlines': top_airlines,
+        'recentActivity': recent_activity,
+        'playerActivity': player_activity,
+        'revenueTrend': revenue_trend,
+        'latestNews': [
+            {
+                'id': str(article.get('id') or f'news-{idx}'),
+                'title': str(article.get('title') or ''),
+                'excerpt': str(article.get('excerpt') or article.get('content') or '')[:180],
+                'publishedAt': str(article.get('publishedAt') or article.get('updatedAt') or article.get('createdAt') or ''),
+                'views': _safe_int(article.get('views') or 0),
+                'category': str(article.get('category') or 'announcement'),
+            }
+            for idx, article in enumerate(published_articles[:3])
+        ],
+    }
+
+
+@app.get('/api/platform/summary')
+def api_platform_summary():
+    return _build_platform_summary()
+
+
+@app.get('/api/admin/dashboard-summary')
+def api_admin_dashboard_summary():
+    return _build_platform_summary()
 
 
 def _get_world_state(data, world: str):
@@ -180,6 +2231,12 @@ def _advance_game_turn(world: str):
         'day': state['day'],
         'note': f'Advanced by {days} day(s)'
     }
+    world_id = _resolve_world_id(world) or str(world)
+    current_date_iso = dt.strftime('%Y-%m-%d')
+    delivered = _activate_due_deliveries(world_id, current_date_iso)
+    if delivered:
+        log_entry['deliveries'] = len(delivered)
+        log_entry['note'] = f"{log_entry['note']} • deliveries: {len(delivered)}"
     state.setdefault('turn_logs', []).append(log_entry)
     write_data(data)
     return log_entry
@@ -198,33 +2255,158 @@ MAX_AIRLINES_PER_USER = 3
 
 
 REFERENCE_AIRCRAFT_TYPES: List[Dict[str, Any]] = [
-    {'model': 'Douglas DC-6B', 'manufacturer': 'Douglas', 'seats': 86, 'range_km': 7400, 'cruise_speed_kts': 280, 'fuel_burn_per_hr': 1800, 'base_acquisition_cost': 2800000, 'production_start_year': 1947, 'production_end_year': 1958, 'lifespan_years': 28},
+    {'model': 'Boeing 377 Stratocruiser', 'manufacturer': 'Boeing', 'seats': 100, 'range_km': 6700, 'cruise_speed_kts': 300, 'fuel_burn_per_hr': 2600, 'base_acquisition_cost': 3800000, 'production_start_year': 1950, 'production_end_year': 1956, 'lifespan_years': 24},
+    {'model': 'Convair CV-240', 'manufacturer': 'Convair', 'seats': 40, 'range_km': 1900, 'cruise_speed_kts': 260, 'fuel_burn_per_hr': 950, 'base_acquisition_cost': 1200000, 'production_start_year': 1950, 'production_end_year': 1954, 'lifespan_years': 22},
+    {'model': 'Douglas DC-6B', 'manufacturer': 'Douglas', 'seats': 86, 'range_km': 7400, 'cruise_speed_kts': 280, 'fuel_burn_per_hr': 1800, 'base_acquisition_cost': 2800000, 'production_start_year': 1950, 'production_end_year': 1958, 'lifespan_years': 28},
+    {'model': 'Douglas DC-8-10', 'manufacturer': 'Douglas', 'seats': 173, 'range_km': 5600, 'cruise_speed_kts': 500, 'fuel_burn_per_hr': 5600, 'base_acquisition_cost': 9800000, 'production_start_year': 1958, 'production_end_year': 1962, 'lifespan_years': 25},
+    {'model': 'Douglas DC-8-50', 'manufacturer': 'Douglas', 'seats': 189, 'range_km': 8900, 'cruise_speed_kts': 500, 'fuel_burn_per_hr': 5900, 'base_acquisition_cost': 11200000, 'production_start_year': 1961, 'production_end_year': 1965, 'lifespan_years': 26},
+    {'model': 'Lockheed L-749 Constellation', 'manufacturer': 'Lockheed', 'seats': 81, 'range_km': 5400, 'cruise_speed_kts': 265, 'fuel_burn_per_hr': 1700, 'base_acquisition_cost': 2500000, 'production_start_year': 1950, 'production_end_year': 1958, 'lifespan_years': 24},
+    {'model': 'Lockheed L-1049 Super Constellation', 'manufacturer': 'Lockheed', 'seats': 95, 'range_km': 8700, 'cruise_speed_kts': 300, 'fuel_burn_per_hr': 2100, 'base_acquisition_cost': 3600000, 'production_start_year': 1951, 'production_end_year': 1958, 'lifespan_years': 27},
+    {'model': 'Vickers Viscount 800', 'manufacturer': 'Vickers', 'seats': 65, 'range_km': 2700, 'cruise_speed_kts': 280, 'fuel_burn_per_hr': 1200, 'base_acquisition_cost': 1800000, 'production_start_year': 1953, 'production_end_year': 1964, 'lifespan_years': 24},
     {'model': 'Ilyushin Il-14', 'manufacturer': 'Ilyushin', 'seats': 36, 'range_km': 2550, 'cruise_speed_kts': 190, 'fuel_burn_per_hr': 900, 'base_acquisition_cost': 1400000, 'production_start_year': 1954, 'production_end_year': 1959, 'lifespan_years': 24},
+    {'model': 'Antonov An-10', 'manufacturer': 'Antonov', 'seats': 100, 'range_km': 2100, 'cruise_speed_kts': 340, 'fuel_burn_per_hr': 1750, 'base_acquisition_cost': 3400000, 'production_start_year': 1957, 'production_end_year': 1960, 'lifespan_years': 22},
+    {'model': 'Convair 440 Metropolitan', 'manufacturer': 'Convair', 'seats': 52, 'range_km': 2900, 'cruise_speed_kts': 250, 'fuel_burn_per_hr': 1000, 'base_acquisition_cost': 1650000, 'production_start_year': 1956, 'production_end_year': 1960, 'lifespan_years': 23},
+    {'model': 'Douglas DC-7C', 'manufacturer': 'Douglas', 'seats': 105, 'range_km': 9100, 'cruise_speed_kts': 300, 'fuel_burn_per_hr': 2300, 'base_acquisition_cost': 4100000, 'production_start_year': 1956, 'production_end_year': 1958, 'lifespan_years': 25},
+    {'model': 'Tupolev Tu-104', 'manufacturer': 'Tupolev', 'seats': 100, 'range_km': 2750, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 4100, 'base_acquisition_cost': 6200000, 'production_start_year': 1956, 'production_end_year': 1960, 'lifespan_years': 20},
+    {'model': 'Bristol Britannia 312', 'manufacturer': 'Bristol', 'seats': 115, 'range_km': 6900, 'cruise_speed_kts': 360, 'fuel_burn_per_hr': 2300, 'base_acquisition_cost': 4600000, 'production_start_year': 1957, 'production_end_year': 1960, 'lifespan_years': 24},
+    {'model': 'Ilyushin Il-18', 'manufacturer': 'Ilyushin', 'seats': 100, 'range_km': 6500, 'cruise_speed_kts': 360, 'fuel_burn_per_hr': 1700, 'base_acquisition_cost': 4200000, 'production_start_year': 1957, 'production_end_year': 1985, 'lifespan_years': 28},
+    {'model': 'Lockheed L-188 Electra', 'manufacturer': 'Lockheed', 'seats': 98, 'range_km': 3500, 'cruise_speed_kts': 360, 'fuel_burn_per_hr': 1600, 'base_acquisition_cost': 3500000, 'production_start_year': 1957, 'production_end_year': 1961, 'lifespan_years': 24},
     {'model': 'Boeing 707-320', 'manufacturer': 'Boeing', 'seats': 174, 'range_km': 9200, 'cruise_speed_kts': 525, 'fuel_burn_per_hr': 5200, 'base_acquisition_cost': 9500000, 'production_start_year': 1958, 'production_end_year': 1979, 'lifespan_years': 26},
+    {'model': 'Boeing 720', 'manufacturer': 'Boeing', 'seats': 149, 'range_km': 7200, 'cruise_speed_kts': 510, 'fuel_burn_per_hr': 4700, 'base_acquisition_cost': 8600000, 'production_start_year': 1959, 'production_end_year': 1967, 'lifespan_years': 24},
+    {'model': 'de Havilland Comet 4', 'manufacturer': 'de Havilland', 'seats': 81, 'range_km': 5200, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 3600, 'base_acquisition_cost': 5400000, 'production_start_year': 1958, 'production_end_year': 1964, 'lifespan_years': 22},
+    {'model': 'Fokker F27 Friendship', 'manufacturer': 'Fokker', 'seats': 48, 'range_km': 1700, 'cruise_speed_kts': 250, 'fuel_burn_per_hr': 800, 'base_acquisition_cost': 1500000, 'production_start_year': 1958, 'production_end_year': 1987, 'lifespan_years': 26},
+    {'model': 'Antonov An-24', 'manufacturer': 'Antonov', 'seats': 50, 'range_km': 1800, 'cruise_speed_kts': 240, 'fuel_burn_per_hr': 850, 'base_acquisition_cost': 1300000, 'production_start_year': 1959, 'production_end_year': 1979, 'lifespan_years': 24},
     {'model': 'Douglas DC-8-62', 'manufacturer': 'Douglas', 'seats': 189, 'range_km': 10800, 'cruise_speed_kts': 500, 'fuel_burn_per_hr': 5000, 'base_acquisition_cost': 11000000, 'production_start_year': 1959, 'production_end_year': 1972, 'lifespan_years': 26},
+    {'model': 'Sud Aviation Caravelle III', 'manufacturer': 'Sud Aviation', 'seats': 80, 'range_km': 2100, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2500, 'base_acquisition_cost': 3900000, 'production_start_year': 1959, 'production_end_year': 1973, 'lifespan_years': 23},
+    {'model': 'Vickers Vanguard', 'manufacturer': 'Vickers', 'seats': 139, 'range_km': 2600, 'cruise_speed_kts': 360, 'fuel_burn_per_hr': 2200, 'base_acquisition_cost': 5200000, 'production_start_year': 1960, 'production_end_year': 1963, 'lifespan_years': 22},
+    {'model': 'Tupolev Tu-114', 'manufacturer': 'Tupolev', 'seats': 170, 'range_km': 9700, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 3200, 'base_acquisition_cost': 9800000, 'production_start_year': 1961, 'production_end_year': 1965, 'lifespan_years': 24},
+    {'model': 'Vickers VC10', 'manufacturer': 'Vickers', 'seats': 151, 'range_km': 9400, 'cruise_speed_kts': 500, 'fuel_burn_per_hr': 4700, 'base_acquisition_cost': 10200000, 'production_start_year': 1962, 'production_end_year': 1970, 'lifespan_years': 24},
+    {'model': 'Ilyushin Il-62', 'manufacturer': 'Ilyushin', 'seats': 186, 'range_km': 10000, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5200, 'base_acquisition_cost': 11800000, 'production_start_year': 1967, 'production_end_year': 1995, 'lifespan_years': 25},
+    {'model': 'Aérospatiale/BAC Concorde', 'manufacturer': 'Aérospatiale/BAC', 'seats': 100, 'range_km': 7250, 'cruise_speed_kts': 1170, 'fuel_burn_per_hr': 17000, 'base_acquisition_cost': 42000000, 'production_start_year': 1976, 'production_end_year': 1979, 'lifespan_years': 28},
     {'model': 'Boeing 727-200', 'manufacturer': 'Boeing', 'seats': 149, 'range_km': 4400, 'cruise_speed_kts': 480, 'fuel_burn_per_hr': 3600, 'base_acquisition_cost': 7600000, 'production_start_year': 1963, 'production_end_year': 1984, 'lifespan_years': 25},
+    {'model': 'Boeing 727-100', 'manufacturer': 'Boeing', 'seats': 131, 'range_km': 4020, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 3300, 'base_acquisition_cost': 7000000, 'production_start_year': 1963, 'production_end_year': 1972, 'lifespan_years': 24},
+    {'model': 'McDonnell Douglas DC-9-30', 'manufacturer': 'McDonnell Douglas', 'seats': 115, 'range_km': 2400, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2500, 'base_acquisition_cost': 5900000, 'production_start_year': 1966, 'production_end_year': 1982, 'lifespan_years': 23},
+    {'model': 'McDonnell Douglas DC-9-10', 'manufacturer': 'McDonnell Douglas', 'seats': 90, 'range_km': 2200, 'cruise_speed_kts': 425, 'fuel_burn_per_hr': 2200, 'base_acquisition_cost': 5200000, 'production_start_year': 1965, 'production_end_year': 1982, 'lifespan_years': 23},
+    {'model': 'McDonnell Douglas DC-9-50', 'manufacturer': 'McDonnell Douglas', 'seats': 139, 'range_km': 3000, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2700, 'base_acquisition_cost': 6800000, 'production_start_year': 1975, 'production_end_year': 1982, 'lifespan_years': 24},
     {'model': 'Tupolev Tu-134A', 'manufacturer': 'Tupolev', 'seats': 72, 'range_km': 3100, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2200, 'base_acquisition_cost': 4200000, 'production_start_year': 1966, 'production_end_year': 1989, 'lifespan_years': 24},
+    {'model': 'BAC One-Eleven 500', 'manufacturer': 'BAC', 'seats': 119, 'range_km': 2900, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2350, 'base_acquisition_cost': 5600000, 'production_start_year': 1967, 'production_end_year': 1982, 'lifespan_years': 23},
     {'model': 'Boeing 737-200', 'manufacturer': 'Boeing', 'seats': 115, 'range_km': 3500, 'cruise_speed_kts': 420, 'fuel_burn_per_hr': 2500, 'base_acquisition_cost': 5200000, 'production_start_year': 1968, 'production_end_year': 1988, 'lifespan_years': 24},
+    {'model': 'Boeing 737-100', 'manufacturer': 'Boeing', 'seats': 100, 'range_km': 2800, 'cruise_speed_kts': 420, 'fuel_burn_per_hr': 2200, 'base_acquisition_cost': 4700000, 'production_start_year': 1967, 'production_end_year': 1969, 'lifespan_years': 22},
+    {'model': 'Hawker Siddeley Trident 2E', 'manufacturer': 'Hawker Siddeley', 'seats': 149, 'range_km': 3900, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 3500, 'base_acquisition_cost': 7200000, 'production_start_year': 1968, 'production_end_year': 1978, 'lifespan_years': 22},
+    {'model': 'Boeing 747-100', 'manufacturer': 'Boeing', 'seats': 366, 'range_km': 9800, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 9800, 'base_acquisition_cost': 33000000, 'production_start_year': 1969, 'production_end_year': 1986, 'lifespan_years': 28},
+    {'model': 'Boeing 747-200', 'manufacturer': 'Boeing', 'seats': 440, 'range_km': 12150, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 10300, 'base_acquisition_cost': 52000000, 'production_start_year': 1971, 'production_end_year': 1991, 'lifespan_years': 29},
+    {'model': 'Boeing 747-300', 'manufacturer': 'Boeing', 'seats': 496, 'range_km': 12400, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 10600, 'base_acquisition_cost': 69000000, 'production_start_year': 1982, 'production_end_year': 1990, 'lifespan_years': 29},
+    {'model': 'Fokker F28-4000', 'manufacturer': 'Fokker', 'seats': 85, 'range_km': 1900, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2000, 'base_acquisition_cost': 4300000, 'production_start_year': 1969, 'production_end_year': 1987, 'lifespan_years': 22},
     {'model': 'Airbus A300B4', 'manufacturer': 'Airbus', 'seats': 266, 'range_km': 7500, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5400, 'base_acquisition_cost': 16500000, 'production_start_year': 1972, 'production_end_year': 2007, 'lifespan_years': 26},
+    {'model': 'Airbus A300-600', 'manufacturer': 'Airbus', 'seats': 266, 'range_km': 7540, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5200, 'base_acquisition_cost': 20500000, 'production_start_year': 1983, 'production_end_year': 2007, 'lifespan_years': 27},
+    {'model': 'McDonnell Douglas DC-10-30', 'manufacturer': 'McDonnell Douglas', 'seats': 285, 'range_km': 10200, 'cruise_speed_kts': 500, 'fuel_burn_per_hr': 7600, 'base_acquisition_cost': 21500000, 'production_start_year': 1972, 'production_end_year': 1989, 'lifespan_years': 25},
+    {'model': 'McDonnell Douglas DC-10-10', 'manufacturer': 'McDonnell Douglas', 'seats': 270, 'range_km': 6100, 'cruise_speed_kts': 500, 'fuel_burn_per_hr': 7100, 'base_acquisition_cost': 19000000, 'production_start_year': 1971, 'production_end_year': 1981, 'lifespan_years': 24},
     {'model': 'Tupolev Tu-154M', 'manufacturer': 'Tupolev', 'seats': 164, 'range_km': 6600, 'cruise_speed_kts': 510, 'fuel_burn_per_hr': 4100, 'base_acquisition_cost': 8900000, 'production_start_year': 1972, 'production_end_year': 2013, 'lifespan_years': 24},
+    {'model': 'Lockheed L-1011-500', 'manufacturer': 'Lockheed', 'seats': 246, 'range_km': 10400, 'cruise_speed_kts': 500, 'fuel_burn_per_hr': 6900, 'base_acquisition_cost': 24000000, 'production_start_year': 1976, 'production_end_year': 1984, 'lifespan_years': 25},
+    {'model': 'McDonnell Douglas MD-82', 'manufacturer': 'McDonnell Douglas', 'seats': 155, 'range_km': 3800, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2750, 'base_acquisition_cost': 12000000, 'production_start_year': 1979, 'production_end_year': 1999, 'lifespan_years': 24},
+    {'model': 'McDonnell Douglas MD-81', 'manufacturer': 'McDonnell Douglas', 'seats': 155, 'range_km': 3900, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2700, 'base_acquisition_cost': 11800000, 'production_start_year': 1980, 'production_end_year': 1994, 'lifespan_years': 24},
+    {'model': 'McDonnell Douglas MD-83', 'manufacturer': 'McDonnell Douglas', 'seats': 155, 'range_km': 4630, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2800, 'base_acquisition_cost': 12600000, 'production_start_year': 1985, 'production_end_year': 1999, 'lifespan_years': 24},
+    {'model': 'McDonnell Douglas MD-87', 'manufacturer': 'McDonnell Douglas', 'seats': 130, 'range_km': 4400, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2550, 'base_acquisition_cost': 12200000, 'production_start_year': 1987, 'production_end_year': 1992, 'lifespan_years': 23},
+    {'model': 'McDonnell Douglas MD-88', 'manufacturer': 'McDonnell Douglas', 'seats': 149, 'range_km': 3800, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2780, 'base_acquisition_cost': 12400000, 'production_start_year': 1988, 'production_end_year': 1997, 'lifespan_years': 24},
     {'model': 'Yakovlev Yak-42D', 'manufacturer': 'Yakovlev', 'seats': 120, 'range_km': 4000, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2700, 'base_acquisition_cost': 6100000, 'production_start_year': 1980, 'production_end_year': 2003, 'lifespan_years': 24},
-    {'model': 'Airbus A310-300', 'manufacturer': 'Airbus', 'seats': 220, 'range_km': 9600, 'cruise_speed_kts': 480, 'fuel_burn_per_hr': 4700, 'base_acquisition_cost': 21000000, 'production_start_year': 1983, 'production_end_year': 1998, 'lifespan_years': 25},
     {'model': 'Boeing 757-200', 'manufacturer': 'Boeing', 'seats': 200, 'range_km': 7200, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 4200, 'base_acquisition_cost': 25500000, 'production_start_year': 1982, 'production_end_year': 2004, 'lifespan_years': 25},
+    {'model': 'Boeing 757-300', 'manufacturer': 'Boeing', 'seats': 243, 'range_km': 6290, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 4700, 'base_acquisition_cost': 34000000, 'production_start_year': 1998, 'production_end_year': 2004, 'lifespan_years': 26},
+    {'model': 'Boeing 767-200ER', 'manufacturer': 'Boeing', 'seats': 216, 'range_km': 12200, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5000, 'base_acquisition_cost': 41000000, 'production_start_year': 1982, 'production_end_year': 2004, 'lifespan_years': 26},
+    {'model': 'Airbus A310-300', 'manufacturer': 'Airbus', 'seats': 220, 'range_km': 9600, 'cruise_speed_kts': 480, 'fuel_burn_per_hr': 4700, 'base_acquisition_cost': 21000000, 'production_start_year': 1983, 'production_end_year': 1998, 'lifespan_years': 25},
+    {'model': 'Airbus A310-200', 'manufacturer': 'Airbus', 'seats': 220, 'range_km': 7400, 'cruise_speed_kts': 475, 'fuel_burn_per_hr': 4500, 'base_acquisition_cost': 19500000, 'production_start_year': 1982, 'production_end_year': 1998, 'lifespan_years': 24},
+    {'model': 'BAe 146-200', 'manufacturer': 'BAe', 'seats': 93, 'range_km': 2900, 'cruise_speed_kts': 400, 'fuel_burn_per_hr': 1800, 'base_acquisition_cost': 9800000, 'production_start_year': 1983, 'production_end_year': 2001, 'lifespan_years': 23},
+    {'model': 'Saab 340B', 'manufacturer': 'Saab', 'seats': 34, 'range_km': 1730, 'cruise_speed_kts': 250, 'fuel_burn_per_hr': 700, 'base_acquisition_cost': 4600000, 'production_start_year': 1983, 'production_end_year': 1999, 'lifespan_years': 22},
+    {'model': 'ATR 42-300', 'manufacturer': 'ATR', 'seats': 46, 'range_km': 1550, 'cruise_speed_kts': 300, 'fuel_burn_per_hr': 780, 'base_acquisition_cost': 5400000, 'production_start_year': 1984, 'production_end_year': 1996, 'lifespan_years': 22},
+    {'model': 'Boeing 737-300', 'manufacturer': 'Boeing', 'seats': 149, 'range_km': 4200, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2600, 'base_acquisition_cost': 18000000, 'production_start_year': 1984, 'production_end_year': 2000, 'lifespan_years': 24},
+    {'model': 'Fokker 50', 'manufacturer': 'Fokker', 'seats': 50, 'range_km': 2050, 'cruise_speed_kts': 285, 'fuel_burn_per_hr': 760, 'base_acquisition_cost': 8200000, 'production_start_year': 1987, 'production_end_year': 1997, 'lifespan_years': 22},
+    {'model': 'Boeing 767-300ER', 'manufacturer': 'Boeing', 'seats': 269, 'range_km': 11070, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5200, 'base_acquisition_cost': 47000000, 'production_start_year': 1986, 'production_end_year': 2014, 'lifespan_years': 27},
     {'model': 'Airbus A320-200', 'manufacturer': 'Airbus', 'seats': 150, 'range_km': 6150, 'cruise_speed_kts': 455, 'fuel_burn_per_hr': 2600, 'base_acquisition_cost': 32000000, 'production_start_year': 1988, 'production_end_year': 2026, 'lifespan_years': 27},
+    {'model': 'Airbus A320-100', 'manufacturer': 'Airbus', 'seats': 140, 'range_km': 3700, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2500, 'base_acquisition_cost': 29000000, 'production_start_year': 1988, 'production_end_year': 1988, 'lifespan_years': 22},
     {'model': 'Boeing 737-400', 'manufacturer': 'Boeing', 'seats': 146, 'range_km': 3850, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2700, 'base_acquisition_cost': 28000000, 'production_start_year': 1988, 'production_end_year': 2000, 'lifespan_years': 24},
+    {'model': 'Fokker 100', 'manufacturer': 'Fokker', 'seats': 109, 'range_km': 3170, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2100, 'base_acquisition_cost': 19500000, 'production_start_year': 1988, 'production_end_year': 1997, 'lifespan_years': 23},
+    {'model': 'Ilyushin Il-96-300', 'manufacturer': 'Ilyushin', 'seats': 262, 'range_km': 9000, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 6200, 'base_acquisition_cost': 68000000, 'production_start_year': 1988, 'production_end_year': 2011, 'lifespan_years': 26},
+    {'model': 'Boeing 737-500', 'manufacturer': 'Boeing', 'seats': 132, 'range_km': 4400, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2450, 'base_acquisition_cost': 29000000, 'production_start_year': 1989, 'production_end_year': 1999, 'lifespan_years': 24},
+    {'model': 'Tupolev Tu-204-100', 'manufacturer': 'Tupolev', 'seats': 210, 'range_km': 6200, 'cruise_speed_kts': 460, 'fuel_burn_per_hr': 4500, 'base_acquisition_cost': 34000000, 'production_start_year': 1989, 'production_end_year': 2022, 'lifespan_years': 25},
+    {'model': 'McDonnell Douglas MD-90-30', 'manufacturer': 'McDonnell Douglas', 'seats': 153, 'range_km': 3860, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2600, 'base_acquisition_cost': 30500000, 'production_start_year': 1993, 'production_end_year': 2000, 'lifespan_years': 24},
+    {'model': 'McDonnell Douglas MD-95', 'manufacturer': 'McDonnell Douglas', 'seats': 117, 'range_km': 3815, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2200, 'base_acquisition_cost': 29500000, 'production_start_year': 1998, 'production_end_year': 2006, 'lifespan_years': 24},
     {'model': 'McDonnell Douglas MD-11', 'manufacturer': 'McDonnell Douglas', 'seats': 293, 'range_km': 12600, 'cruise_speed_kts': 500, 'fuel_burn_per_hr': 7900, 'base_acquisition_cost': 62000000, 'production_start_year': 1990, 'production_end_year': 2000, 'lifespan_years': 24},
-    {'model': 'Airbus A330-300', 'manufacturer': 'Airbus', 'seats': 300, 'range_km': 11300, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5600, 'base_acquisition_cost': 88000000, 'production_start_year': 1994, 'production_end_year': 2026, 'lifespan_years': 26},
+    {'model': 'Dornier 328-100', 'manufacturer': 'Dornier', 'seats': 33, 'range_km': 1850, 'cruise_speed_kts': 335, 'fuel_burn_per_hr': 620, 'base_acquisition_cost': 11500000, 'production_start_year': 1991, 'production_end_year': 2000, 'lifespan_years': 21},
+    {'model': 'Boeing 747-400', 'manufacturer': 'Boeing', 'seats': 416, 'range_km': 13450, 'cruise_speed_kts': 493, 'fuel_burn_per_hr': 10200, 'base_acquisition_cost': 98000000, 'production_start_year': 1991, 'production_end_year': 2009, 'lifespan_years': 28},
+    {'model': 'Canadair CRJ100', 'manufacturer': 'Bombardier', 'seats': 50, 'range_km': 3000, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 1300, 'base_acquisition_cost': 21000000, 'production_start_year': 1992, 'production_end_year': 2006, 'lifespan_years': 22},
+    {'model': 'Saab 2000', 'manufacturer': 'Saab', 'seats': 50, 'range_km': 2870, 'cruise_speed_kts': 360, 'fuel_burn_per_hr': 820, 'base_acquisition_cost': 15000000, 'production_start_year': 1994, 'production_end_year': 1999, 'lifespan_years': 22},
+    {'model': 'Airbus A340-300', 'manufacturer': 'Airbus', 'seats': 295, 'range_km': 13500, 'cruise_speed_kts': 485, 'fuel_burn_per_hr': 7100, 'base_acquisition_cost': 98000000, 'production_start_year': 1993, 'production_end_year': 2011, 'lifespan_years': 27},
+    {'model': 'Airbus A340-200', 'manufacturer': 'Airbus', 'seats': 261, 'range_km': 14800, 'cruise_speed_kts': 485, 'fuel_burn_per_hr': 6700, 'base_acquisition_cost': 91000000, 'production_start_year': 1992, 'production_end_year': 1998, 'lifespan_years': 26},
+    {'model': 'Airbus A340-500', 'manufacturer': 'Airbus', 'seats': 313, 'range_km': 16670, 'cruise_speed_kts': 485, 'fuel_burn_per_hr': 7600, 'base_acquisition_cost': 122000000, 'production_start_year': 2002, 'production_end_year': 2011, 'lifespan_years': 28},
+    {'model': 'Airbus A340-300E', 'manufacturer': 'Airbus', 'seats': 295, 'range_km': 13600, 'cruise_speed_kts': 485, 'fuel_burn_per_hr': 7000, 'base_acquisition_cost': 101000000, 'production_start_year': 2003, 'production_end_year': 2011, 'lifespan_years': 28},
+    {'model': 'Airbus A319-100', 'manufacturer': 'Airbus', 'seats': 124, 'range_km': 6900, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2350, 'base_acquisition_cost': 36000000, 'production_start_year': 1995, 'production_end_year': 2026, 'lifespan_years': 27},
+    {'model': 'Airbus A319-200', 'manufacturer': 'Airbus', 'seats': 134, 'range_km': 6700, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2380, 'base_acquisition_cost': 38000000, 'production_start_year': 1999, 'production_end_year': 2026, 'lifespan_years': 27},
+    {'model': 'Airbus A319LR', 'manufacturer': 'Airbus', 'seats': 110, 'range_km': 8300, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2400, 'base_acquisition_cost': 43000000, 'production_start_year': 2003, 'production_end_year': 2020, 'lifespan_years': 27},
+    {'model': 'Airbus ACJ319', 'manufacturer': 'Airbus', 'seats': 48, 'range_km': 11100, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2450, 'base_acquisition_cost': 62000000, 'production_start_year': 2001, 'production_end_year': 2026, 'lifespan_years': 29},
     {'model': 'Airbus A321-200', 'manufacturer': 'Airbus', 'seats': 185, 'range_km': 5950, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2900, 'base_acquisition_cost': 42000000, 'production_start_year': 1994, 'production_end_year': 2026, 'lifespan_years': 27},
+    {'model': 'Airbus A321-100', 'manufacturer': 'Airbus', 'seats': 170, 'range_km': 4550, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2800, 'base_acquisition_cost': 39000000, 'production_start_year': 1993, 'production_end_year': 2000, 'lifespan_years': 24},
+    {'model': 'Airbus A330-300', 'manufacturer': 'Airbus', 'seats': 300, 'range_km': 11300, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5600, 'base_acquisition_cost': 88000000, 'production_start_year': 1994, 'production_end_year': 2026, 'lifespan_years': 26},
+    {'model': 'Airbus A330-300 Regional', 'manufacturer': 'Airbus', 'seats': 335, 'range_km': 7400, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5450, 'base_acquisition_cost': 91000000, 'production_start_year': 2015, 'production_end_year': 2026, 'lifespan_years': 27},
     {'model': 'Boeing 777-200ER', 'manufacturer': 'Boeing', 'seats': 314, 'range_km': 14200, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 6900, 'base_acquisition_cost': 132000000, 'production_start_year': 1995, 'production_end_year': 2020, 'lifespan_years': 27},
+    {'model': 'Boeing 777-200', 'manufacturer': 'Boeing', 'seats': 305, 'range_km': 9700, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 6600, 'base_acquisition_cost': 118000000, 'production_start_year': 1995, 'production_end_year': 2005, 'lifespan_years': 27},
+    {'model': 'Bombardier CRJ200', 'manufacturer': 'Bombardier', 'seats': 50, 'range_km': 3045, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 1350, 'base_acquisition_cost': 23000000, 'production_start_year': 1995, 'production_end_year': 2006, 'lifespan_years': 22},
+    {'model': 'Embraer ERJ-145', 'manufacturer': 'Embraer', 'seats': 50, 'range_km': 2870, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 1200, 'base_acquisition_cost': 19000000, 'production_start_year': 1996, 'production_end_year': 2020, 'lifespan_years': 22},
+    {'model': 'Antonov An-140', 'manufacturer': 'Antonov', 'seats': 52, 'range_km': 2400, 'cruise_speed_kts': 285, 'fuel_burn_per_hr': 820, 'base_acquisition_cost': 17000000, 'production_start_year': 1997, 'production_end_year': 2017, 'lifespan_years': 22},
+    {'model': 'Antonov An-38', 'manufacturer': 'Antonov', 'seats': 27, 'range_km': 1750, 'cruise_speed_kts': 205, 'fuel_burn_per_hr': 420, 'base_acquisition_cost': 3900000, 'production_start_year': 1994, 'production_end_year': 2015, 'lifespan_years': 21},
+    {'model': 'Boeing 737-700', 'manufacturer': 'Boeing', 'seats': 149, 'range_km': 6230, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2400, 'base_acquisition_cost': 43000000, 'production_start_year': 1997, 'production_end_year': 2020, 'lifespan_years': 26},
     {'model': 'Boeing 737-800', 'manufacturer': 'Boeing', 'seats': 162, 'range_km': 5400, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2550, 'base_acquisition_cost': 47000000, 'production_start_year': 1998, 'production_end_year': 2026, 'lifespan_years': 27},
+    {'model': 'Boeing 737-600', 'manufacturer': 'Boeing', 'seats': 120, 'range_km': 5650, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2300, 'base_acquisition_cost': 40500000, 'production_start_year': 1998, 'production_end_year': 2006, 'lifespan_years': 25},
+    {'model': 'Airbus A330-200', 'manufacturer': 'Airbus', 'seats': 253, 'range_km': 13450, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5200, 'base_acquisition_cost': 86000000, 'production_start_year': 1998, 'production_end_year': 2026, 'lifespan_years': 27},
+    {'model': 'Bombardier CRJ700', 'manufacturer': 'Bombardier', 'seats': 70, 'range_km': 2620, 'cruise_speed_kts': 440, 'fuel_burn_per_hr': 1450, 'base_acquisition_cost': 29000000, 'production_start_year': 1999, 'production_end_year': 2020, 'lifespan_years': 23},
+    {'model': 'Bombardier Dash 8 Q400', 'manufacturer': 'Bombardier', 'seats': 78, 'range_km': 2550, 'cruise_speed_kts': 360, 'fuel_burn_per_hr': 950, 'base_acquisition_cost': 32000000, 'production_start_year': 1999, 'production_end_year': 2021, 'lifespan_years': 24},
+    {'model': 'Boeing 767-400ER', 'manufacturer': 'Boeing', 'seats': 304, 'range_km': 10400, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5600, 'base_acquisition_cost': 72000000, 'production_start_year': 2000, 'production_end_year': 2002, 'lifespan_years': 26},
+    {'model': 'Boeing 717-200', 'manufacturer': 'Boeing', 'seats': 110, 'range_km': 3800, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2200, 'base_acquisition_cost': 34000000, 'production_start_year': 1999, 'production_end_year': 2006, 'lifespan_years': 24},
+    {'model': 'Airbus A340-600', 'manufacturer': 'Airbus', 'seats': 380, 'range_km': 14600, 'cruise_speed_kts': 485, 'fuel_burn_per_hr': 7900, 'base_acquisition_cost': 128000000, 'production_start_year': 2002, 'production_end_year': 2011, 'lifespan_years': 28},
+    {'model': 'Boeing 737-900', 'manufacturer': 'Boeing', 'seats': 177, 'range_km': 5085, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2700, 'base_acquisition_cost': 50000000, 'production_start_year': 2001, 'production_end_year': 2019, 'lifespan_years': 27},
+    {'model': 'Bombardier CRJ900', 'manufacturer': 'Bombardier', 'seats': 90, 'range_km': 2875, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 1650, 'base_acquisition_cost': 38000000, 'production_start_year': 2003, 'production_end_year': 2020, 'lifespan_years': 23},
+    {'model': 'Airbus A318-100', 'manufacturer': 'Airbus', 'seats': 107, 'range_km': 5700, 'cruise_speed_kts': 447, 'fuel_burn_per_hr': 2150, 'base_acquisition_cost': 39000000, 'production_start_year': 2003, 'production_end_year': 2013, 'lifespan_years': 26},
+    {'model': 'Airbus A318 Elite', 'manufacturer': 'Airbus', 'seats': 85, 'range_km': 7400, 'cruise_speed_kts': 447, 'fuel_burn_per_hr': 2050, 'base_acquisition_cost': 51000000, 'production_start_year': 2006, 'production_end_year': 2026, 'lifespan_years': 28},
+    {'model': 'Antonov An-148', 'manufacturer': 'Antonov', 'seats': 80, 'range_km': 3600, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 1950, 'base_acquisition_cost': 26000000, 'production_start_year': 2004, 'production_end_year': 2018, 'lifespan_years': 22},
+    {'model': 'Antonov An-158', 'manufacturer': 'Antonov', 'seats': 99, 'range_km': 3100, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 2050, 'base_acquisition_cost': 30000000, 'production_start_year': 2010, 'production_end_year': 2022, 'lifespan_years': 23},
+    {'model': 'Boeing 777-300ER', 'manufacturer': 'Boeing', 'seats': 365, 'range_km': 13650, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 7600, 'base_acquisition_cost': 158000000, 'production_start_year': 2004, 'production_end_year': 2021, 'lifespan_years': 28},
+    {'model': 'Embraer E170', 'manufacturer': 'Embraer', 'seats': 76, 'range_km': 3900, 'cruise_speed_kts': 440, 'fuel_burn_per_hr': 1500, 'base_acquisition_cost': 33000000, 'production_start_year': 2004, 'production_end_year': 2020, 'lifespan_years': 24},
+    {'model': 'Embraer E175', 'manufacturer': 'Embraer', 'seats': 88, 'range_km': 4075, 'cruise_speed_kts': 440, 'fuel_burn_per_hr': 1550, 'base_acquisition_cost': 36000000, 'production_start_year': 2005, 'production_end_year': 2026, 'lifespan_years': 25},
+    {'model': 'Embraer E190', 'manufacturer': 'Embraer', 'seats': 106, 'range_km': 4530, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 1700, 'base_acquisition_cost': 40000000, 'production_start_year': 2005, 'production_end_year': 2023, 'lifespan_years': 25},
+    {'model': 'Boeing 777-200LR', 'manufacturer': 'Boeing', 'seats': 317, 'range_km': 15840, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 7000, 'base_acquisition_cost': 145000000, 'production_start_year': 2006, 'production_end_year': 2020, 'lifespan_years': 28},
+    {'model': 'Airbus A380-800', 'manufacturer': 'Airbus', 'seats': 555, 'range_km': 15200, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 12200, 'base_acquisition_cost': 220000000, 'production_start_year': 2007, 'production_end_year': 2021, 'lifespan_years': 30},
+    {'model': 'Boeing 737-900ER', 'manufacturer': 'Boeing', 'seats': 180, 'range_km': 5900, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2750, 'base_acquisition_cost': 51000000, 'production_start_year': 2007, 'production_end_year': 2020, 'lifespan_years': 27},
+    {'model': 'ATR 72-600', 'manufacturer': 'ATR', 'seats': 72, 'range_km': 1520, 'cruise_speed_kts': 300, 'fuel_burn_per_hr': 720, 'base_acquisition_cost': 27000000, 'production_start_year': 2011, 'production_end_year': 2026, 'lifespan_years': 24},
     {'model': 'Boeing 787-8', 'manufacturer': 'Boeing', 'seats': 242, 'range_km': 13620, 'cruise_speed_kts': 488, 'fuel_burn_per_hr': 5100, 'base_acquisition_cost': 138000000, 'production_start_year': 2011, 'production_end_year': 2026, 'lifespan_years': 28},
+    {'model': 'Sukhoi Superjet 100', 'manufacturer': 'Sukhoi', 'seats': 98, 'range_km': 3048, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 1750, 'base_acquisition_cost': 33000000, 'production_start_year': 2011, 'production_end_year': 2026, 'lifespan_years': 24},
+    {'model': 'Boeing 747-8I', 'manufacturer': 'Boeing', 'seats': 467, 'range_km': 14800, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 10800, 'base_acquisition_cost': 198000000, 'production_start_year': 2012, 'production_end_year': 2023, 'lifespan_years': 29},
     {'model': 'Airbus A350-900', 'manufacturer': 'Airbus', 'seats': 325, 'range_km': 15000, 'cruise_speed_kts': 488, 'fuel_burn_per_hr': 5300, 'base_acquisition_cost': 155000000, 'production_start_year': 2014, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Boeing 787-9', 'manufacturer': 'Boeing', 'seats': 290, 'range_km': 14140, 'cruise_speed_kts': 488, 'fuel_burn_per_hr': 5450, 'base_acquisition_cost': 149000000, 'production_start_year': 2014, 'production_end_year': 2026, 'lifespan_years': 29},
+    {'model': 'Airbus A220-100', 'manufacturer': 'Airbus', 'seats': 120, 'range_km': 6300, 'cruise_speed_kts': 447, 'fuel_burn_per_hr': 1650, 'base_acquisition_cost': 47000000, 'production_start_year': 2016, 'production_end_year': 2026, 'lifespan_years': 28},
+    {'model': 'Airbus A220-300', 'manufacturer': 'Airbus', 'seats': 145, 'range_km': 6300, 'cruise_speed_kts': 447, 'fuel_burn_per_hr': 1800, 'base_acquisition_cost': 51000000, 'production_start_year': 2016, 'production_end_year': 2026, 'lifespan_years': 28},
     {'model': 'Airbus A320neo', 'manufacturer': 'Airbus', 'seats': 165, 'range_km': 6500, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2200, 'base_acquisition_cost': 52000000, 'production_start_year': 2016, 'production_end_year': 2026, 'lifespan_years': 30},
-    {'model': 'Boeing 737 MAX 8', 'manufacturer': 'Boeing', 'seats': 178, 'range_km': 6570, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2250, 'base_acquisition_cost': 56000000, 'production_start_year': 2017, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Airbus A320-200neo', 'manufacturer': 'Airbus', 'seats': 168, 'range_km': 6500, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2180, 'base_acquisition_cost': 53500000, 'production_start_year': 2016, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'COMAC ARJ21-700', 'manufacturer': 'COMAC', 'seats': 90, 'range_km': 3700, 'cruise_speed_kts': 430, 'fuel_burn_per_hr': 1900, 'base_acquisition_cost': 30000000, 'production_start_year': 2016, 'production_end_year': 2026, 'lifespan_years': 24},
     {'model': 'Airbus A321neo', 'manufacturer': 'Airbus', 'seats': 206, 'range_km': 7400, 'cruise_speed_kts': 452, 'fuel_burn_per_hr': 2450, 'base_acquisition_cost': 62000000, 'production_start_year': 2017, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Airbus A319neo', 'manufacturer': 'Airbus', 'seats': 140, 'range_km': 6850, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2100, 'base_acquisition_cost': 50000000, 'production_start_year': 2017, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Airbus ACJ319neo', 'manufacturer': 'Airbus', 'seats': 55, 'range_km': 12500, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2300, 'base_acquisition_cost': 76000000, 'production_start_year': 2019, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Boeing 737 MAX 8', 'manufacturer': 'Boeing', 'seats': 178, 'range_km': 6570, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2250, 'base_acquisition_cost': 56000000, 'production_start_year': 2017, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Airbus A321LR', 'manufacturer': 'Airbus', 'seats': 190, 'range_km': 7400, 'cruise_speed_kts': 452, 'fuel_burn_per_hr': 2400, 'base_acquisition_cost': 64000000, 'production_start_year': 2018, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Airbus A330-900neo', 'manufacturer': 'Airbus', 'seats': 287, 'range_km': 13300, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 5000, 'base_acquisition_cost': 128000000, 'production_start_year': 2018, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Airbus A350-1000', 'manufacturer': 'Airbus', 'seats': 366, 'range_km': 16100, 'cruise_speed_kts': 488, 'fuel_burn_per_hr': 6100, 'base_acquisition_cost': 182000000, 'production_start_year': 2018, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Boeing 737 MAX 9', 'manufacturer': 'Boeing', 'seats': 193, 'range_km': 6570, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2350, 'base_acquisition_cost': 60000000, 'production_start_year': 2018, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Boeing 787-10', 'manufacturer': 'Boeing', 'seats': 330, 'range_km': 11910, 'cruise_speed_kts': 488, 'fuel_burn_per_hr': 5900, 'base_acquisition_cost': 164000000, 'production_start_year': 2018, 'production_end_year': 2026, 'lifespan_years': 29},
+    {'model': 'Embraer E190-E2', 'manufacturer': 'Embraer', 'seats': 114, 'range_km': 5278, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 1650, 'base_acquisition_cost': 42000000, 'production_start_year': 2018, 'production_end_year': 2026, 'lifespan_years': 28},
+    {'model': 'Boeing 737-8-200', 'manufacturer': 'Boeing', 'seats': 197, 'range_km': 6570, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2280, 'base_acquisition_cost': 58500000, 'production_start_year': 2019, 'production_end_year': 2026, 'lifespan_years': 30},
     {'model': 'Embraer E195-E2', 'manufacturer': 'Embraer', 'seats': 132, 'range_km': 4815, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 1800, 'base_acquisition_cost': 43000000, 'production_start_year': 2019, 'production_end_year': 2026, 'lifespan_years': 28},
-    {'model': 'Airbus A321XLR', 'manufacturer': 'Airbus', 'seats': 195, 'range_km': 8700, 'cruise_speed_kts': 452, 'fuel_burn_per_hr': 2500, 'base_acquisition_cost': 67000000, 'production_start_year': 2024, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Airbus A330-800neo', 'manufacturer': 'Airbus', 'seats': 257, 'range_km': 15100, 'cruise_speed_kts': 470, 'fuel_burn_per_hr': 4700, 'base_acquisition_cost': 124000000, 'production_start_year': 2020, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Bombardier CRJ1000', 'manufacturer': 'Bombardier', 'seats': 100, 'range_km': 3050, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 1780, 'base_acquisition_cost': 42000000, 'production_start_year': 2010, 'production_end_year': 2020, 'lifespan_years': 23},
+    {'model': 'Embraer E175-E2', 'manufacturer': 'Embraer', 'seats': 90, 'range_km': 3800, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 1500, 'base_acquisition_cost': 41000000, 'production_start_year': 2021, 'production_end_year': 2026, 'lifespan_years': 28},
+    {'model': 'Irkut MC-21-300', 'manufacturer': 'Irkut', 'seats': 163, 'range_km': 6000, 'cruise_speed_kts': 455, 'fuel_burn_per_hr': 2350, 'base_acquisition_cost': 52000000, 'production_start_year': 2022, 'production_end_year': 2026, 'lifespan_years': 28},
     {'model': 'COMAC C919', 'manufacturer': 'COMAC', 'seats': 158, 'range_km': 5555, 'cruise_speed_kts': 445, 'fuel_burn_per_hr': 2300, 'base_acquisition_cost': 50000000, 'production_start_year': 2023, 'production_end_year': 2026, 'lifespan_years': 28},
+    {'model': 'Boeing 777-8', 'manufacturer': 'Boeing', 'seats': 384, 'range_km': 16170, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 7800, 'base_acquisition_cost': 198000000, 'production_start_year': 2025, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'COMAC C929', 'manufacturer': 'COMAC', 'seats': 280, 'range_km': 12000, 'cruise_speed_kts': 480, 'fuel_burn_per_hr': 5600, 'base_acquisition_cost': 145000000, 'production_start_year': 2025, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Airbus A321XLR', 'manufacturer': 'Airbus', 'seats': 195, 'range_km': 8700, 'cruise_speed_kts': 452, 'fuel_burn_per_hr': 2500, 'base_acquisition_cost': 67000000, 'production_start_year': 2024, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Boeing 737 MAX 10', 'manufacturer': 'Boeing', 'seats': 204, 'range_km': 6110, 'cruise_speed_kts': 450, 'fuel_burn_per_hr': 2450, 'base_acquisition_cost': 68000000, 'production_start_year': 2026, 'production_end_year': 2026, 'lifespan_years': 30},
+    {'model': 'Boeing 777-9', 'manufacturer': 'Boeing', 'seats': 426, 'range_km': 13950, 'cruise_speed_kts': 490, 'fuel_burn_per_hr': 8200, 'base_acquisition_cost': 205000000, 'production_start_year': 2026, 'production_end_year': 2026, 'lifespan_years': 30},
 ]
 
 REFERENCE_DEMAND_PAIRS: List[Dict[str, Any]] = [
@@ -299,52 +2481,54 @@ def _fuel_price_from_index(index_value: float) -> float:
 
 
 def _get_fuel_state(world: str, advance: bool = False) -> dict:
-    """Get or update per-world fuel index state.
+    """Get or update per-world fuel index state from PocketBase worlds collection.
 
-    The index behaves like a random walk around 100 and is persisted in local
-    data.json under `fuel_index_states` to avoid schema dependency on PB.
+    Primary source: worlds.fuel_index (per world).
+    Optional fields (if present in schema): fuel_index_change_pct, fuel_price_per_liter.
     """
     world_key = _fuel_world_key(world)
-    data = read_data()
-    store = data.setdefault('fuel_index_states', {})
-    state = store.get(world_key)
-    if not isinstance(state, dict):
-        state = {
-            'index': DEFAULT_FUEL_INDEX,
-            'last_change_pct': 0.0,
-            'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-        }
+    pb_world_id = _resolve_world_id(world)
+    world_rec = None
+    if pb_world_id:
+        try:
+            world_rec = pocketbase_client.get_record('worlds', str(pb_world_id))
+        except Exception:
+            world_rec = None
+
+    idx = float((world_rec or {}).get('fuel_index') or DEFAULT_FUEL_INDEX)
+    change_pct = float((world_rec or {}).get('fuel_index_change_pct') or 0.0)
+    updated_at = (world_rec or {}).get('updated') or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 
     if advance:
         delta_pct = random.uniform(-FUEL_INDEX_VOLATILITY_PCT, FUEL_INDEX_VOLATILITY_PCT)
-        old_index = float(state.get('index') or DEFAULT_FUEL_INDEX)
-        new_index = old_index * (1.0 + (delta_pct / 100.0))
+        new_index = idx * (1.0 + (delta_pct / 100.0))
         new_index = max(FUEL_INDEX_MIN, min(FUEL_INDEX_MAX, new_index))
-        state['index'] = round(new_index, 3)
-        state['last_change_pct'] = round(delta_pct, 3)
-        state['updated_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-        store[world_key] = state
-        write_data(data)
+        idx = round(new_index, 3)
+        change_pct = round(delta_pct, 3)
+        updated_at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 
-        # Best effort PB mirror (if worlds schema includes fields)
-        try:
-            pb_world_id = _resolve_world_id(world)
-            if pb_world_id:
-                pocketbase_client.update_record('worlds', pb_world_id, {
-                    'fuel_index': state['index'],
-                    'fuel_index_change_pct': state['last_change_pct'],
-                    'fuel_price_per_liter': _fuel_price_from_index(state['index']),
+        if pb_world_id:
+            # Keep required field write minimal; try optional fields if schema supports them.
+            try:
+                pocketbase_client.update_record('worlds', str(pb_world_id), {
+                    'fuel_index': idx,
+                    'fuel_index_change_pct': change_pct,
+                    'fuel_price_per_liter': _fuel_price_from_index(idx),
                 })
-        except Exception:
-            pass
+            except Exception:
+                try:
+                    pocketbase_client.update_record('worlds', str(pb_world_id), {
+                        'fuel_index': idx,
+                    })
+                except Exception:
+                    pass
 
-    idx = float(state.get('index') or DEFAULT_FUEL_INDEX)
     return {
-        'world_id': world_key,
+        'world_id': str(pb_world_id or world_key),
         'fuel_index': round(idx, 3),
-        'fuel_index_change_pct': float(state.get('last_change_pct') or 0.0),
+        'fuel_index_change_pct': float(change_pct),
         'fuel_price_per_liter': round(_fuel_price_from_index(idx), 6),
-        'updated_at': state.get('updated_at'),
+        'updated_at': updated_at,
     }
 
 
@@ -737,6 +2921,242 @@ def _extract_schedule_metrics(slots_info: Any) -> Dict[str, Any]:
     }
 
 
+def _parse_json_dict(value: Any) -> Dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def _normalize_price_info(price_info: Any, fallback_price: float = 0.0) -> Dict[str, float]:
+    raw = _parse_json_dict(price_info)
+    economy = float(
+        raw.get('economy')
+        or raw.get('eco')
+        or raw.get('y')
+        or fallback_price
+        or 0.0
+    )
+    premium_economy = float(raw.get('premiumEconomy') or raw.get('premium_economy') or raw.get('premium') or 0.0)
+    business = float(raw.get('business') or raw.get('biz') or raw.get('c') or 0.0)
+    first_class = float(raw.get('firstClass') or raw.get('first_class') or raw.get('first') or raw.get('f') or 0.0)
+    return {
+        'economy': max(0.0, economy),
+        'premiumEconomy': max(0.0, premium_economy),
+        'business': max(0.0, business),
+        'firstClass': max(0.0, first_class),
+    }
+
+
+def _resolve_weighted_fare(price_info: Dict[str, float], seat_config: Optional[Dict[str, Any]] = None, fallback_fare: float = 0.0) -> float:
+    seats = seat_config or {}
+    first_seats = max(0.0, float(seats.get('firstClass') or seats.get('first') or 0.0))
+    business_seats = max(0.0, float(seats.get('business') or 0.0))
+    premium_seats = max(0.0, float(seats.get('premiumEconomy') or seats.get('premium') or 0.0))
+    economy_seats = max(0.0, float(seats.get('economy') or 0.0))
+
+    total = first_seats + business_seats + premium_seats + economy_seats
+    if total > 0:
+        weighted = (
+            (price_info.get('firstClass', 0.0) * first_seats)
+            + (price_info.get('business', 0.0) * business_seats)
+            + (price_info.get('premiumEconomy', 0.0) * premium_seats)
+            + (price_info.get('economy', 0.0) * economy_seats)
+        ) / total
+        return float(weighted)
+
+    # fallback cabin mix when seat map is unavailable
+    default_mix = {
+        'firstClass': 0.03,
+        'business': 0.10,
+        'premiumEconomy': 0.17,
+        'economy': 0.70,
+    }
+    weighted = sum(float(price_info.get(cls, 0.0)) * ratio for cls, ratio in default_mix.items())
+    if weighted > 0:
+        return float(weighted)
+    return float(fallback_fare or 0.0)
+
+
+def _sum_ifs_cost_nodes(node: Any) -> float:
+    if isinstance(node, dict):
+        if node.get('enabled') is False:
+            return 0.0
+
+        subtotal = 0.0
+        has_price = node.get('price') is not None
+        has_cost = node.get('cost') is not None
+        if has_price or has_cost:
+            unit = float(node.get('price') if has_price else node.get('cost') or 0.0)
+            qty = float(node.get('quantity') or 1.0)
+            subtotal += max(0.0, unit * qty)
+
+        for key, value in node.items():
+            if key in ('price', 'cost', 'quantity', 'enabled'):
+                continue
+            subtotal += _sum_ifs_cost_nodes(value)
+        return subtotal
+
+    if isinstance(node, list):
+        return float(sum(_sum_ifs_cost_nodes(item) for item in node))
+
+    return 0.0
+
+
+def _estimate_ifs_cost_per_passenger(profile: Any) -> Dict[str, float]:
+    parsed = _parse_json_dict(profile)
+    class_keys = {
+        'economy': ('economy',),
+        'premiumEconomy': ('premiumEconomy', 'premium_economy', 'premium'),
+        'business': ('business',),
+        'firstClass': ('firstClass', 'first_class', 'first'),
+    }
+
+    per_class: Dict[str, float] = {}
+    for target, aliases in class_keys.items():
+        source = next((parsed.get(alias) for alias in aliases if parsed.get(alias) is not None), None)
+        per_class[target] = max(0.0, _sum_ifs_cost_nodes(source))
+
+    return per_class
+
+
+def _load_world_ifs_services(world_id: Optional[str]) -> List[dict]:
+    if not world_id:
+        return []
+    try:
+        flt = f'world = "{world_id}"'
+        return _get_items(pocketbase_client.get_records('ifs_services', params={'perPage': 1000, 'filter': flt}))
+    except Exception:
+        return []
+
+
+def _pick_ifs_profile_for_aircraft(route: dict, aircraft: dict, type_rec: dict, ifs_services: List[dict]) -> Dict[str, Any]:
+    route_profile = _parse_json_dict(route.get('ifs_profile') or route.get('ifs'))
+    if route_profile:
+        return route_profile
+
+    aircraft_id = str(aircraft.get('id') or '')
+    type_id = str(aircraft.get('type_id') or aircraft.get('modelId') or type_rec.get('id') or '')
+    for svc in (ifs_services or []):
+        svc_aircraft = str(svc.get('aircraft_game') or svc.get('aircraft_id') or '')
+        svc_type = str(svc.get('aircraft_type') or svc.get('type_id') or '')
+        if aircraft_id and svc_aircraft and svc_aircraft == aircraft_id:
+            return _parse_json_dict(svc.get('ifs_profile'))
+        if type_id and svc_type and svc_type == type_id:
+            return _parse_json_dict(svc.get('ifs_profile'))
+    return {}
+
+
+def _pick_ifs_service_for_aircraft(aircraft: dict, type_rec: dict, ifs_services: List[dict]) -> Optional[dict]:
+    aircraft_id = str(aircraft.get('id') or '')
+    type_id = str(aircraft.get('type_id') or aircraft.get('modelId') or type_rec.get('id') or '')
+
+    for svc in (ifs_services or []):
+        svc_aircraft = str(svc.get('aircraft_game') or svc.get('aircraft_id') or '')
+        if aircraft_id and svc_aircraft and svc_aircraft == aircraft_id:
+            return svc
+
+    for svc in (ifs_services or []):
+        svc_type = str(svc.get('aircraft_type') or svc.get('type_id') or '')
+        if type_id and svc_type and svc_type == type_id:
+            return svc
+
+    return None
+
+
+def _derive_ifs_cabin_label(service: Optional[dict]) -> str:
+    if not isinstance(service, dict):
+        return ''
+
+    compount = str(service.get('compount') or service.get('compound') or '').strip()
+    if compount:
+        return compount
+
+    names = service.get('compount_names') or service.get('component_names')
+    if isinstance(names, list):
+        for name in names:
+            text = str(name or '').strip()
+            if text:
+                return text
+
+    ifs_profile = _parse_json_dict(service.get('ifs_profile'))
+    for key in ('name', 'title', 'profile_name', 'label'):
+        value = str(ifs_profile.get(key) or '').strip()
+        if value:
+            return value
+
+    return ''
+
+
+def _extract_seat_counts_from_config(config: Dict[str, Any]) -> Dict[str, int]:
+    src = _parse_json_dict(config)
+    nested = _parse_json_dict(src.get('config') or src.get('seat_configuration') or src.get('seatConfig'))
+
+    candidate = src if src else {}
+    if nested:
+        candidate = nested
+
+    return {
+        'first': int(candidate.get('firstClass') or candidate.get('first') or 0),
+        'business': int(candidate.get('business') or 0),
+        'premiumEconomy': int(candidate.get('premiumEconomy') or candidate.get('premium_economy') or candidate.get('premium') or 0),
+        'economy': int(candidate.get('economy') or 0),
+    }
+
+
+def _extract_class_names_from_config(config: Dict[str, Any]) -> Dict[str, str]:
+    src = _parse_json_dict(config)
+    nested = _parse_json_dict(src.get('config') or src.get('seat_configuration') or src.get('seatConfig'))
+    class_names = _parse_json_dict(src.get('classNames'))
+    if not class_names and nested:
+        class_names = _parse_json_dict(nested.get('classNames'))
+
+    def _name_for(keys: Tuple[str, ...], default_name: str) -> str:
+        for key in keys:
+            value = class_names.get(key)
+            if isinstance(value, dict):
+                n = str(value.get('name') or '').strip()
+                if n:
+                    return n
+            elif isinstance(value, str):
+                n = value.strip()
+                if n:
+                    return n
+        return default_name
+
+    return {
+        'first': _name_for(('first', 'firstClass', 'first_class'), 'First Class'),
+        'business': _name_for(('business',), 'Business'),
+        'premiumEconomy': _name_for(('premiumEconomy', 'premium_economy', 'premium'), 'Premium Economy'),
+        'economy': _name_for(('economy',), 'Economy'),
+    }
+
+
+def _derive_cabin_layout_label(config: Dict[str, Any]) -> str:
+    seat_counts = _extract_seat_counts_from_config(config)
+    class_names = _extract_class_names_from_config(config)
+
+    ordered = [
+        ('first', seat_counts.get('first') or 0),
+        ('business', seat_counts.get('business') or 0),
+        ('premiumEconomy', seat_counts.get('premiumEconomy') or 0),
+        ('economy', seat_counts.get('economy') or 0),
+    ]
+
+    present_labels = [class_names[key] for key, seats in ordered if seats > 0]
+    if present_labels:
+        return ' / '.join(present_labels)
+
+    # If no explicit seat counts were stored, but names exist, keep a safe fallback.
+    fallback_name = class_names.get('economy') or 'Economy'
+    return fallback_name
+
+
 def _compute_route_economics(
     route: dict,
     world: str = None,
@@ -774,11 +3194,7 @@ def _compute_route_economics(
             if str(a.get('route') or a.get('current_route') or '') == str(route.get('id')):
                 assigned.append(a)
     except Exception:
-        # fallback to local store
-        data = read_data()
-        for a in data.get('fleet', []):
-            if str(a.get('route') or a.get('current_route') or '') == str(route.get('id')):
-                assigned.append(a)
+        assigned = []
 
     # sum seats
     total_seats = 0
@@ -801,10 +3217,10 @@ def _compute_route_economics(
     if effective_flights_per_day <= 0:
         effective_flights_per_day = max(0.0, configured_flights_per_day)
 
-    # demand
+    # demand / traffic baseline
     origin = route.get('origin') or route.get('from')
     destination = route.get('destination') or route.get('to')
-    demand = float(route.get('demand') or 0)
+    demand = float(route.get('traffic') or route.get('demand') or 0)
     demand_record = None
     try:
         demand_items = _get_airport_demand_items(world_id=(_resolve_world_id(world) if world else None))
@@ -850,8 +3266,12 @@ def _compute_route_economics(
     if demand > 0:
         demand_coverage = min(1.0, daily_capacity / demand) if daily_capacity > 0 else 0.0
 
-    # route fare
-    fare = float(route.get('fare') or route.get('price') or _expected_fare_for_route(route))
+    # route fare and optional class-level pricing
+    base_fallback_fare = float(route.get('fare') or route.get('price') or _expected_fare_for_route(route))
+    price_info = _normalize_price_info(route.get('price_info'), fallback_price=base_fallback_fare)
+    world_ref = _resolve_world_id(world) if world else route.get('world_id')
+    ifs_services = _load_world_ifs_services(world_ref)
+
     effective_fuel_price = float(fuel_price_per_liter if fuel_price_per_liter is not None else DEFAULT_FUEL_PRICE_PER_LITER)
     effective_world_year = int(world_year) if world_year else _get_world_year(world)
 
@@ -859,6 +3279,9 @@ def _compute_route_economics(
     passengers_remaining = demand
     # compute per-aircraft load and economics
     for ac, type_rec, seats in ac_details:
+        seat_cfg = _parse_json_dict(ac.get('seat_configuration') or ac.get('seatConfig'))
+        fare = _resolve_weighted_fare(price_info, seat_cfg, fallback_fare=base_fallback_fare)
+
         lifecycle = _compute_aircraft_lifecycle_metrics(
             ac,
             type_rec or {},
@@ -898,8 +3321,15 @@ def _compute_route_economics(
         per_flight_expenses = fuel_cost + crew_cost + op_cost
         maintenance_daily = float(lifecycle.get('maintenance_daily_effective') or 0.0)
         daily_cost_fixed = float(lifecycle.get('daily_cost_effective') or 0.0)
+
+        aircraft_passengers = int(round(flow * max(0.0, effective_flights_per_day) * demand_coverage))
+        ifs_profile = _pick_ifs_profile_for_aircraft(route, ac, type_rec or {}, ifs_services)
+        ifs_cost_by_class = _estimate_ifs_cost_per_passenger(ifs_profile)
+        avg_ifs_cost_per_pax = _resolve_weighted_fare(ifs_cost_by_class, seat_cfg, fallback_fare=0.0)
+        ifs_expenses = float(aircraft_passengers) * float(avg_ifs_cost_per_pax)
+
         revenue = flow * fare * max(0.0, effective_flights_per_day) * demand_coverage
-        expenses = (per_flight_expenses * max(0.0, effective_flights_per_day)) + maintenance_daily + daily_cost_fixed
+        expenses = (per_flight_expenses * max(0.0, effective_flights_per_day)) + maintenance_daily + daily_cost_fixed + ifs_expenses
         profit = revenue - expenses
 
         state_update = None
@@ -916,7 +3346,7 @@ def _compute_route_economics(
         summary['breakdown'].append({
             'aircraft_id': ac.get('id'),
             'seats': seats,
-            'passengers': int(round(flow * max(0.0, effective_flights_per_day) * demand_coverage)),
+            'passengers': aircraft_passengers,
             'revenue': revenue,
             'expenses': expenses,
             'profit': profit,
@@ -930,8 +3360,11 @@ def _compute_route_economics(
             'maintenance_multiplier': float(lifecycle.get('maintenance_multiplier') or 1.0),
             'maintenance_daily_cost': maintenance_daily,
             'daily_fixed_cost': daily_cost_fixed,
+            'ifs_cost_per_passenger': float(avg_ifs_cost_per_pax),
+            'ifs_total_expenses': float(ifs_expenses),
+            'effective_fare': float(fare),
         })
-        summary['total_passengers'] += int(round(flow * max(0.0, effective_flights_per_day) * demand_coverage))
+        summary['total_passengers'] += aircraft_passengers
         summary['revenue'] += revenue
         summary['expenses'] += expenses
         summary['profit'] += profit
@@ -947,6 +3380,7 @@ def _compute_route_economics(
         'distribution': schedule.get('flights_per_day_distribution') or {},
     }
     summary['demand_coverage'] = float(demand_coverage)
+    summary['price_info'] = price_info
 
     return summary
 
@@ -954,6 +3388,13 @@ def _compute_route_economics(
 def process_economy_turn_for_world(world: str):
     """Process economy for all routes in the given world and update airline balances accordingly."""
     results = {'world': world, 'routes': [], 'airlines': {}}
+    try:
+        world_id_for_delivery = _resolve_world_id(world) or str(world)
+        world_rec_for_delivery = pocketbase_client.get_record('worlds', world_id_for_delivery)
+        _activate_due_deliveries(world_id_for_delivery, _world_date_from_record(world_rec_for_delivery).isoformat())
+    except Exception:
+        pass
+
     fuel_state = _get_fuel_state(world, advance=True)
     world_year = _get_world_year(world)
     lifecycle_data = read_data()
@@ -966,8 +3407,7 @@ def process_economy_turn_for_world(world: str):
         resp = pocketbase_client.get_records('routes')
         routes = resp.get('items') if isinstance(resp, dict) else resp
     except Exception:
-        data = read_data()
-        routes = data.get('routes', [])
+        routes = []
 
     world_id = _resolve_world_id(world) or str(world)
 
@@ -1009,6 +3449,7 @@ def process_economy_turn_for_world(world: str):
                     'last_day': route_profit,
                     'last_month': current_last_month + route_profit,
                     'last_year': current_last_year + route_profit,
+                    'traffic': int(econ.get('total_passengers') or 0),
                 }
                 try:
                     pocketbase_client.update_record('routes', str(rid), patch)
@@ -1096,6 +3537,7 @@ def process_economy_turn_for_world(world: str):
                     'day': dt.day,
                     'month': dt.month,
                     'year': dt.year,
+                    'revenue': income,
                     'income': income,
                     'expenses': expenses,
                     'profit': float(profit),
@@ -1104,18 +3546,7 @@ def process_economy_turn_for_world(world: str):
             except Exception:
                 pass
         except Exception:
-            # fallback to local data.json
-            try:
-                data = read_data()
-                for i, a in enumerate(data.get('airlines', [])):
-                    if str(a.get('id') or a.get('airline', {}).get('id')) == str(aid) or str(a.get('serverId')) == str(aid):
-                        old = float(a.get('balance') or 0)
-                        a['balance'] = old + float(profit)
-                        write_data(data)
-                        results.setdefault('airline_updates', {})[aid] = {'old_balance': old, 'delta': profit, 'new_balance': a['balance'], 'fallback': True}
-                        break
-            except Exception:
-                results.setdefault('airline_updates', {})[aid] = {'error': 'failed to apply balance update'}
+            results.setdefault('airline_updates', {})[aid] = {'error': 'failed to apply balance update in PocketBase'}
 
     results['fuel'] = fuel_state
     results['lifecycle'] = {
@@ -1146,7 +3577,88 @@ def _advance_and_update_pb_world(collection: str, rec_id: str):
     try:
         rec = pocketbase_client.get_record(collection, rec_id)
     except Exception:
+        rec = None
+
+    if not isinstance(rec, dict):
+        rec = _world_record_from_local(str(rec_id))
+
+    if not isinstance(rec, dict):
         return None
+
+    year = int(rec.get('year') or rec.get('y') or rec.get('server_year') or 1950)
+    day = int(rec.get('day') or rec.get('day_of_year') or rec.get('d') or 1)
+    days_per_turn = int(rec.get('days_per_turn') or rec.get('daysPerTurn') or 1)
+
+    try:
+        dt = datetime.datetime(year, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=day - 1)
+    except Exception:
+        dt = datetime.datetime(1950, 1, 1, tzinfo=datetime.timezone.utc)
+
+    dt = dt + datetime.timedelta(days=days_per_turn)
+    new_year = dt.year
+    new_day = dt.timetuple().tm_yday
+    now_iso = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    date_iso = dt.strftime('%Y-%m-%d')
+
+    update_payload = {
+        'year': new_year,
+        'day': new_day,
+        'last_tick_at': now_iso,
+    }
+    try:
+        update_payload['turn'] = int(rec.get('turn', 0)) + 1
+    except Exception:
+        pass
+
+    try:
+        updated = pocketbase_client.update_record(collection, rec_id, update_payload)
+        try:
+            _activate_due_deliveries(str(rec_id), date_iso)
+        except Exception:
+            pass
+        return updated
+    except Exception:
+        data = read_data()
+        worlds_states = data.setdefault('worlds_states', {}) if isinstance(data, dict) else {}
+        state = worlds_states.get(str(rec_id)) if isinstance(worlds_states.get(str(rec_id)), dict) else {
+            'id': str(rec_id),
+            'name': str(rec.get('name') or rec_id),
+            'created': rec.get('created'),
+        }
+
+        state['year'] = new_year
+        state['day'] = new_day
+        state['last_tick_at'] = now_iso
+        state['days_per_turn'] = days_per_turn
+        state['updated'] = int(time.time())
+        state['turn'] = int(state.get('turn') or 0) + 1
+        worlds_states[str(rec_id)] = state
+        data['worlds_states'] = worlds_states
+
+        worlds = data.get('worlds') if isinstance(data.get('worlds'), list) else []
+        for world in worlds:
+            if not isinstance(world, dict):
+                continue
+            if str(world.get('id') or '').strip() != str(rec_id):
+                continue
+            world['year'] = new_year
+            world['day'] = new_day
+            world['last_tick_at'] = now_iso
+            break
+
+        write_data(data)
+        try:
+            _activate_due_deliveries(str(rec_id), date_iso)
+        except Exception:
+            pass
+
+        return {
+            'id': str(rec_id),
+            'year': new_year,
+            'day': new_day,
+            'last_tick_at': now_iso,
+            'turn': state.get('turn'),
+        }
 
 
 def _get_reg_prefix_from_country(country: str):
@@ -1428,59 +3940,21 @@ def api_pb_game_state(collection: str = 'worlds', id: Optional[str] = None):
 
 
 @app.get('/api/pb/worlds')
-def api_pb_worlds_list(collection: str = 'worlds'):
+def api_pb_worlds_list():
     """Return a simplified list of world records from PocketBase for selection in registration UI."""
     try:
-        resp = pocketbase_client.get_records(collection)
+        resp = pocketbase_client.get_records('worlds')
         items = resp.get('items') if isinstance(resp, dict) else resp
         simplified = []
         for it in (items or []):
             simplified.append({
                 'id': it.get('id'),
-                'name': it.get('name') or it.get('title') or it.get('server_name'),
-                'year': int(it.get('year') or it.get('y') or 1950),
-                'day': int(it.get('day') or it.get('day_of_year') or 1),
-                'tick_interval_minutes': int(it.get('tick_interval_minutes') or it.get('tick_interval') or 30),
+                'name': it.get('name'),
+                'year': int(it.get('year') or 1950),
+                'day': int(it.get('day') or 1),
+                'tick_interval_minutes': int(it.get('tick_interval_minutes') or 30),
                 'paused': bool(it.get('paused', False)),
             })
-
-        # Also include local worlds from `data.json` (merge without duplicates).
-        try:
-            data = read_data()
-            local_worlds = data.get('worlds', []) if isinstance(data, dict) else []
-            for lw in (local_worlds or []):
-                wid = lw.get('id') or lw.get('name')
-                if not any(w.get('id') == wid for w in simplified):
-                    simplified.append({
-                        'id': lw.get('id') or str(wid),
-                        'name': lw.get('name') or lw.get('title') or 'Local World',
-                        'year': int(lw.get('year') or 1950),
-                        'day': int(lw.get('day') or 1),
-                        'tick_interval_minutes': int(lw.get('tick_interval_minutes') or lw.get('turn_minutes') or 30),
-                        'paused': bool(lw.get('paused', False)),
-                    })
-        except Exception:
-            pass
-
-        # If nothing found, provide a small set of dev sample worlds
-        if not simplified:
-            simplified = [
-                {'id': 'local-world-1', 'name': 'Test World Alpha', 'year': 2026, 'day': 1, 'tick_interval_minutes': 30, 'paused': False},
-                {'id': 'local-world-2', 'name': 'Test World Beta', 'year': 2026, 'day': 1, 'tick_interval_minutes': 60, 'paused': True},
-                {'id': 'local-world-3', 'name': 'Test World Gamma', 'year': 2024, 'day': 120, 'tick_interval_minutes': 30, 'paused': True},
-            ]
-
-        # Prefer the dedicated test server only: if a PB or local test server exists,
-        # return only that so the registration UI shows the single test server option.
-        test_matches = []
-        for w in simplified:
-            n = (w.get('name') or '').lower()
-            wid = str(w.get('id') or '')
-            if 'test server' in n or wid in ('test-world-1950', 's7et2pqvy88oirc'):
-                test_matches.append(w)
-        if test_matches:
-            return test_matches
-
         return simplified
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -1488,12 +3962,29 @@ def api_pb_worlds_list(collection: str = 'worlds'):
 
 @app.get('/api/airports')
 def api_airports():
-    """Return airports from PocketBase if available, else fallback to local data.json."""
+    """Return airports from PocketBase (collection `airports`) or empty list on failure."""
     try:
-        resp = pocketbase_client.get_records('airports')
-        items = resp.get('items') if isinstance(resp, dict) else resp
+        all_items = []
+        page = 1
+        per_page = 200
+
+        while True:
+            resp = pocketbase_client.get_records('airports', params={'page': page, 'perPage': per_page})
+            items = resp.get('items') if isinstance(resp, dict) else resp
+            if not items:
+                break
+            all_items.extend(items)
+
+            if not isinstance(resp, dict):
+                break
+
+            total_pages = int(resp.get('totalPages') or 1)
+            if page >= total_pages:
+                break
+            page += 1
+
         out = []
-        for it in (items or []):
+        for it in all_items:
             out.append({
                 'id': it.get('id'),
                 'iata_code': it.get('iata_code') or it.get('iata') or it.get('code'),
@@ -1509,9 +4000,7 @@ def api_airports():
             })
         return out
     except Exception:
-        data = read_data()
-        # Expect local airports under 'airports' key; ensure they follow PB schema
-        return data.get('airports', [])
+        return []
 
 
 @app.post('/api/upload/airline_logo')
@@ -1539,6 +4028,67 @@ async def upload_airline_logo(airline_name: str = Form(...), file: UploadFile = 
             shutil.copyfileobj(file.file, outf)
         public_path = f"/static/airline_logos/{quote(filename)}"
         return {'ok': True, 'path': public_path, 'filename': filename}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post('/api/upload/alliance_logo')
+async def upload_alliance_logo(request: Request, alliance_id: str = Form(...), file: UploadFile = File(...)):
+    try:
+        current_user_id = _gateway_current_user_id(request)
+        if not current_user_id:
+            raise HTTPException(status_code=401, detail='Authentication required')
+
+        existing = pocketbase_client.get_record('alliances', str(alliance_id))
+        if not existing:
+            raise HTTPException(status_code=404, detail='Alliance not found')
+
+        owner_id = str(existing.get('user') or '').strip()
+        staff = _normalize_relation_ids(existing.get('staff'))
+        if owner_id and owner_id not in staff:
+            staff.insert(0, owner_id)
+        if current_user_id != owner_id and current_user_id not in staff:
+            raise HTTPException(status_code=403, detail='Insufficient permissions')
+
+        content_type = str(file.content_type or '').lower()
+        if content_type and not content_type.startswith('image/'):
+            raise HTTPException(status_code=400, detail='Only image files are allowed')
+
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail='Empty file')
+        if len(raw) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail='Max file size is 5MB')
+
+        orig = (file.filename or '').strip()
+        ext = '.png'
+        if '.' in orig:
+            ext = (os.path.splitext(orig)[1] or '.png').lower()
+        if ext not in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'):
+            ext = '.png'
+
+        safe_alliance = re.sub(r'[^a-zA-Z0-9\-_]', '', str(alliance_id)) or f'alliance-{int(time.time())}'
+        filename = f"{safe_alliance}-{int(time.time() * 1000)}{ext}"
+        dest = os.path.join(ALLIANCE_LOGO_DIR, filename)
+
+        with open(dest, 'wb') as outf:
+            outf.write(raw)
+
+        public_path = f"/static/alliance_logos/{quote(filename)}"
+        _write_alliance_settings_entry(str(alliance_id), {'logo_url': public_path})
+        try:
+            pocketbase_client.update_record('alliances', str(alliance_id), {'logo_url': public_path})
+        except Exception:
+            pass
+
+        return {
+            'ok': True,
+            'alliance_id': str(alliance_id),
+            'path': public_path,
+            'filename': filename,
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1573,35 +4123,58 @@ def api_game_stop(world: str):
         stop_event.set()
         _game_thread_stops.pop(world, None)
     _game_threads.pop(world, None)
-    data = read_data()
-    state = _get_world_state(data, world)
-    state['paused'] = True
-    state['updated'] = int(time.time())
-    write_data(data)
+    try:
+        world_id = _resolve_world_id(world)
+        if world_id:
+            pocketbase_client.update_record('worlds', str(world_id), {'paused': True})
+    except Exception:
+        pass
     return {'status': 'stopped', 'world': world}
 
 
 @app.post('/api/game/advance')
 def api_game_advance(world: str):
-    """Manually advance one turn for the given world immediately (for testing)."""
-    entry = _advance_game_turn(world)
-    # after advancing world date, also process economy for that world and return results
+    """Manually advance one turn for the given world immediately (PB world)."""
+    world_id = _resolve_world_id(world) or _resolve_world_id_local(world) or str(world or '').strip()
+    if not world_id:
+        raise HTTPException(status_code=404, detail='World not found')
+
+    updated = None
     try:
-        econ = process_economy_turn_for_world(world)
+        updated = _advance_and_update_pb_world('worlds', str(world_id))
+    except Exception:
+        updated = None
+
+    if updated is None:
+        # Offline/local fallback: advance world state in data.json
+        log_entry = _advance_game_turn(str(world_id))
+        local_world = _world_record_from_local(str(world_id))
+        updated = {
+            'id': str(local_world.get('id') or world_id),
+            'name': local_world.get('name') or str(world_id),
+            'year': int(local_world.get('year') or datetime.datetime.utcnow().year),
+            'day': int(local_world.get('day') or 1),
+            'turn': int(log_entry.get('turn') or 0),
+        }
+
+    try:
+        econ = process_economy_turn_for_world(str(world_id))
     except Exception:
         econ = None
-    return {'status': 'advanced', 'world': world, 'entry': entry, 'economy': econ}
+    return {'status': 'advanced', 'world': str(world_id), 'updated': updated, 'economy': econ}
 
 
 @app.get('/api/game/state')
 def api_game_state(world: Optional[str] = None):
     """Return game state for specified world (year/month/day numbers and turn info)."""
-    data = read_data()
+    """Return game state for specified world from PocketBase."""
     if world:
-        state = _get_world_state(data, world)
-        # return fields matching the requested per-world layout (year + day-of-year)
+        world_id = _resolve_world_id(world)
+        if not world_id:
+            raise HTTPException(status_code=404, detail='World not found')
+        state = pocketbase_client.get_record('worlds', str(world_id)) or {}
         return {
-            'id': state.get('id') or str(world),
+            'id': state.get('id') or str(world_id),
             'name': state.get('name') or str(world),
             'year': int(state.get('year', 1950)),
             'day': int(state.get('day', 1)),
@@ -1613,53 +4186,65 @@ def api_game_state(world: Optional[str] = None):
             'turn': int(state.get('turn', 0)),
             **_get_fuel_state(world, advance=False),
         }
-    # fallback: return global game
-    return data.get('game', {})
+    raise HTTPException(status_code=400, detail='world is required')
 
 @app.post('/api/company')
 def create_company(company: Company):
-    data = read_data()
-    data['company'] = company.dict()
-    write_data(data)
-    return data['company']
+    raise HTTPException(status_code=410, detail='Legacy local company endpoint is disabled. Use PocketBase collections.')
 
 @app.get('/api/worlds', response_model=List[World])
 def list_worlds():
-    # Prefer PocketBase 'worlds' collection if available so registration shows
-    # up-to-date server list. Fallback to local `data.json`.
+    # PocketBase-only source for world list.
     try:
         resp = pocketbase_client.get_records('worlds')
         items = resp.get('items') if isinstance(resp, dict) else resp
-        if items:
-            out = []
-            for it in (items or []):
-                out.append({
-                    'name': it.get('name') or it.get('title') or it.get('server_name'),
-                    'players': int(it.get('players') or it.get('player_count') or 1),
-                    'created': it.get('created') or it.get('createdAt') or None,
-                })
-            return out
-    except Exception:
-        pass
-    data = read_data()
-    return data.get('worlds', [])
+        out = []
+        for it in (items or []):
+            out.append({
+                'name': it.get('name') or it.get('title') or it.get('server_name'),
+                'players': int(it.get('players') or it.get('player_count') or 1),
+                'created': it.get('created') or it.get('createdAt') or None,
+            })
+        return out
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'PocketBase worlds read failed: {e}')
 
 @app.post('/api/worlds', response_model=World)
 def create_world(world: World):
-    data = read_data()
-    world.created = int(time.time())
-    data.setdefault('worlds', []).append(world.dict())
-    write_data(data)
-    return world
+    try:
+        created = pocketbase_client.create_record('worlds', {
+            'name': world.name,
+            'players': int(world.players or 1),
+            'year': 1950,
+            'day': 1,
+            'tick_interval_minutes': 30,
+            'paused': True,
+        })
+        return {
+            'name': created.get('name') or world.name,
+            'players': int(created.get('players') or world.players or 1),
+            'created': created.get('created') or world.created,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'PocketBase world create failed: {e}')
 
 @app.get('/api/worlds/{idx}', response_model=World)
 def get_world(idx: int):
-    data = read_data()
     try:
-        w = data['worlds'][idx]
-        return w
-    except Exception:
-        raise HTTPException(status_code=404, detail='World not found')
+        resp = pocketbase_client.get_records('worlds', params={'perPage': 500})
+        items = resp.get('items') if isinstance(resp, dict) else resp
+        if idx < 0 or idx >= len(items or []):
+            raise HTTPException(status_code=404, detail='World not found')
+        selected = (items or [])[idx]
+        return {
+            'name': selected.get('name') or selected.get('title') or 'World',
+            'players': int(selected.get('players') or selected.get('player_count') or 1),
+            'created': selected.get('created') or selected.get('createdAt') or None,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'PocketBase world read failed: {e}')
 
 
 @app.get('/api/pb/health')
@@ -1688,19 +4273,7 @@ def pb_create_record(collection: str, payload: dict):
     try:
         return pocketbase_client.create_record(collection, payload)
     except Exception as e:
-        # Fallback for development when no admin token is present or PB
-        # rejects write requests: simulate a created record so the UI can
-        # continue to function without PB writes. Include the original
-        # payload and an id indicating a local fallback.
-        try:
-            ts = int(time.time() * 1000)
-            created = dict(payload) if isinstance(payload, dict) else {'data': payload}
-            created['id'] = f"local-{ts}"
-            created['_fallback'] = True
-            created['_pb_error'] = str(e)
-            return created
-        except Exception:
-            raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail=f'PocketBase create failed: {e}')
 
 
 class AuthPayload(BaseModel):
@@ -1712,6 +4285,10 @@ class AuthPayload(BaseModel):
 class GameLoginPayload(BaseModel):
     nickname: str
     password: str
+
+
+class AuthSessionPayload(BaseModel):
+    token: str
 
 
 class UserModel(BaseModel):
@@ -1789,22 +4366,22 @@ def _seed_aircraft_types_if_needed(force: bool = False) -> int:
     except Exception:
         return 0
 
-    existing_by_model = {
-        str(i.get('model') or '').strip().lower(): i
+    existing_by_key = {
+        f"{str(i.get('manufacturer') or '').strip().lower()}|{str(i.get('model') or '').strip().lower()}": i
         for i in (existing or [])
-        if i.get('model')
+        if i.get('model') and i.get('manufacturer')
     }
-    existing_models = set(existing_by_model.keys())
+    existing_keys = set(existing_by_key.keys())
 
     upserted = 0
     for rec in REFERENCE_AIRCRAFT_TYPES:
-        model_key = str(rec.get('model') or '').strip().lower()
+        rec_key = f"{str(rec.get('manufacturer') or '').strip().lower()}|{str(rec.get('model') or '').strip().lower()}"
         turnaround = int(rec.get('turnaround') or _estimate_turnaround_minutes(rec))
 
-        if model_key in existing_models:
+        if rec_key in existing_keys:
             if not force:
                 # For existing records, backfill missing critical fields.
-                current = existing_by_model.get(model_key) or {}
+                current = existing_by_key.get(rec_key) or {}
                 patch: Dict[str, Any] = {}
                 for fld in (
                     'manufacturer', 'seats', 'range_km', 'cruise_speed_kts', 'fuel_burn_per_hr',
@@ -1816,6 +4393,22 @@ def _seed_aircraft_types_if_needed(force: bool = False) -> int:
                             patch[fld] = turnaround
                         else:
                             patch[fld] = rec.get(fld)
+
+                # Keep curated production window aligned with reference data.
+                for year_fld in ('production_start_year', 'production_end_year'):
+                    rec_year = rec.get(year_fld)
+                    if rec_year in (None, ''):
+                        continue
+                    try:
+                        rec_year_i = int(rec_year)
+                    except Exception:
+                        continue
+                    try:
+                        cur_year_i = int(current.get(year_fld))
+                    except Exception:
+                        cur_year_i = None
+                    if cur_year_i != rec_year_i:
+                        patch[year_fld] = rec_year_i
                 if patch:
                     try:
                         pocketbase_client.update_record('aircraft_types', str(current.get('id')), patch)
@@ -1839,7 +4432,7 @@ def _seed_aircraft_types_if_needed(force: bool = False) -> int:
         }
         try:
             pocketbase_client.create_record('aircraft_types', payload)
-            existing_models.add(model_key)
+            existing_keys.add(rec_key)
             upserted += 1
         except Exception:
             try:
@@ -1855,11 +4448,136 @@ def _seed_aircraft_types_if_needed(force: bool = False) -> int:
                     'production_end_year': payload.get('production_end_year'),
                     'turnaround': payload.get('turnaround'),
                 })
-                existing_models.add(model_key)
+                existing_keys.add(rec_key)
                 upserted += 1
             except Exception:
                 continue
     return upserted
+
+
+def _remove_duplicate_aircraft_types() -> int:
+    try:
+        items = _get_items(pocketbase_client.get_records('aircraft_types', params={'perPage': 2000, 'sort': '+production_start_year,+manufacturer,+model,+created'}))
+    except Exception:
+        return 0
+
+    groups: Dict[str, List[dict]] = {}
+    for item in (items or []):
+        manufacturer = str(item.get('manufacturer') or '').strip().lower()
+        model = str(item.get('model') or '').strip().lower()
+        if not manufacturer or not model:
+            continue
+        key = f'{manufacturer}|{model}'
+        groups.setdefault(key, []).append(item)
+
+    removed = 0
+    for dup_items in groups.values():
+        if len(dup_items) <= 1:
+            continue
+
+        keep = dup_items[0]
+        for candidate in dup_items[1:]:
+            current_score = sum(1 for fld in ('seats', 'range_km', 'cruise_speed_kts', 'fuel_burn_per_hr', 'base_acquisition_cost', 'production_start_year', 'production_end_year') if keep.get(fld) not in (None, '', 0))
+            candidate_score = sum(1 for fld in ('seats', 'range_km', 'cruise_speed_kts', 'fuel_burn_per_hr', 'base_acquisition_cost', 'production_start_year', 'production_end_year') if candidate.get(fld) not in (None, '', 0))
+            if candidate_score > current_score:
+                keep = candidate
+
+        for item in dup_items:
+            if str(item.get('id') or '') == str(keep.get('id') or ''):
+                continue
+            rec_id = str(item.get('id') or '').strip()
+            if not rec_id:
+                continue
+            try:
+                pocketbase_client.delete_record('aircraft_types', rec_id)
+                removed += 1
+            except Exception:
+                continue
+
+    return removed
+
+
+def _remove_cargo_aircraft_types() -> int:
+    try:
+        items = _get_items(pocketbase_client.get_records('aircraft_types', params={'perPage': 2000}))
+    except Exception:
+        return 0
+
+    removed = 0
+    cargo_model_markers = (
+        ' freighter',
+        ' cargo',
+        '-f',
+        'f ',
+    )
+    cargo_model_exact = {
+        'boeing 777f',
+        'airbus a330-200f',
+        'airbus a350f',
+    }
+
+    for item in (items or []):
+        rec_id = str(item.get('id') or '').strip()
+        model_l = str(item.get('model') or '').strip().lower()
+        if not rec_id or not model_l:
+            continue
+
+        should_remove = model_l in cargo_model_exact
+        if not should_remove:
+            padded = f' {model_l} '
+            for marker in cargo_model_markers:
+                if marker in padded:
+                    should_remove = True
+                    break
+
+        if not should_remove:
+            continue
+
+        try:
+            pocketbase_client.delete_record('aircraft_types', rec_id)
+            removed += 1
+        except Exception:
+            continue
+
+    return removed
+
+
+def _remove_military_aircraft_types() -> int:
+    try:
+        items = _get_items(pocketbase_client.get_records('aircraft_types', params={'perPage': 2000}))
+    except Exception:
+        return 0
+
+    removed = 0
+    military_exact = {
+        'antonov an-2',
+        'antonov an-28',
+        'antonov an-74tk-300',
+    }
+    military_markers = (
+        'fighter', 'interceptor', 'bomber', 'gunship', 'awacs', 'airlifter', 'tanker',
+    )
+
+    for item in (items or []):
+        rec_id = str(item.get('id') or '').strip()
+        model_l = str(item.get('model') or '').strip().lower()
+        if not rec_id or not model_l:
+            continue
+
+        should_remove = model_l in military_exact
+        if not should_remove:
+            should_remove = any(marker in model_l for marker in military_markers)
+
+        if not should_remove:
+            continue
+
+        try:
+            pocketbase_client.delete_record('aircraft_types', rec_id)
+            removed += 1
+        except Exception:
+            continue
+
+    return removed
 
 
 def _seed_airport_demand_if_needed(force: bool = False) -> int:
@@ -1937,13 +4655,16 @@ def _price_sensitivity_factor(actual_fare: float, reference_fare: float) -> floa
 
 
 @app.post('/api/gateway')
-def api_gateway(payload: GatewayPayload):
+def api_gateway(payload: GatewayPayload, request: Request):
     """Single frontend entrypoint to reduce API surface visibility in browser network logs."""
     op = (payload.op or '').strip().lower()
     params = payload.params or {}
     try:
         if op == 'auth.login':
             return auth_login(GameLoginPayload(**params))
+
+        if op == 'auth.session':
+            return auth_session(AuthSessionPayload(**params))
 
         if op == 'auth.register_full':
             return register_full(FullRegisterPayload(**params))
@@ -1956,7 +4677,7 @@ def api_gateway(payload: GatewayPayload):
             )
 
         if op == 'worlds.list':
-            return api_pb_worlds_list(collection=params.get('collection') or 'worlds')
+            return api_pb_worlds_list()
 
         if op == 'airports.list':
             return api_airports()
@@ -1974,6 +4695,106 @@ def api_gateway(payload: GatewayPayload):
             patch = dict(params)
             patch.pop('airline_id', None)
             return update_airline(airline_id=str(airline_id), payload=patch)
+
+        if op == 'alliances.list':
+            return list_alliances(world_id=params.get('world_id') or params.get('world'))
+
+        if op == 'alliances.create':
+            return create_alliance_record(payload=params, request=request)
+
+        if op == 'alliances.update':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            patch = dict(params)
+            patch.pop('alliance_id', None)
+            return update_alliance_record(alliance_id=str(alliance_id), payload=patch, request=request)
+
+        if op == 'alliances.delete':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return delete_alliance_record(alliance_id=str(alliance_id), request=request, user_id=params.get('user_id'))
+
+        if op == 'alliances.invite':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return alliance_invite_member(alliance_id=str(alliance_id), payload=params, request=request)
+
+        if op == 'alliances.add_member':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return alliance_add_member(alliance_id=str(alliance_id), payload=params, request=request)
+
+        if op == 'alliances.set_staff':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return alliance_set_staff(alliance_id=str(alliance_id), payload=params, request=request)
+
+        if op == 'alliances.join':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return alliance_join(alliance_id=str(alliance_id), payload=params, request=request)
+
+        if op == 'alliances.leave':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return alliance_leave(alliance_id=str(alliance_id), payload=params, request=request)
+
+        if op == 'alliances.transfer':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return alliance_transfer_leadership(alliance_id=str(alliance_id), payload=params, request=request)
+
+        if op == 'alliances.settings.get':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return alliance_settings_get(alliance_id=str(alliance_id), request=request)
+
+        if op == 'alliances.settings.set':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            patch = dict(params)
+            patch.pop('alliance_id', None)
+            return alliance_settings_set(alliance_id=str(alliance_id), payload=patch, request=request)
+
+        if op == 'alliances.discord.resources':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return alliance_discord_resources(
+                alliance_id=str(alliance_id),
+                request=request,
+                server_id=params.get('server_id') or params.get('serverId'),
+            )
+
+        if op == 'alliances.logs.list':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            return alliance_logs_list(alliance_id=str(alliance_id), payload=params, request=request)
+
+        if op == 'alliances.logs.append':
+            alliance_id = params.get('alliance_id')
+            if not alliance_id:
+                raise HTTPException(status_code=400, detail='alliance_id required')
+            patch = dict(params)
+            patch.pop('alliance_id', None)
+            return alliance_logs_append(alliance_id=str(alliance_id), payload=patch, request=request)
+
+        if op == 'alliances.client_state.get':
+            return alliance_client_state_get(payload=params, request=request)
+
+        if op == 'alliances.client_state.set':
+            return alliance_client_state_set(payload=params, request=request)
 
         if op == 'aircraft_types.list':
             return api_aircraft_types()
@@ -1997,6 +4818,15 @@ def api_gateway(payload: GatewayPayload):
         if op == 'routes.v2.list_live_map':
             return api_live_map_v2(world_id=params.get('world_id'))
 
+        if op == 'routes.v2.list':
+            airline_id = str(params.get('airline_id') or '')
+            if not airline_id and params.get('user_id'):
+                resolved_airline = _resolve_user_airline(str(params.get('user_id') or ''), params.get('world_id'))
+                airline_id = str((resolved_airline or {}).get('id') or '')
+            if not airline_id:
+                raise HTTPException(status_code=400, detail='airline_id required')
+            return api_routes_v2(airline_id=airline_id, world_id=params.get('world_id'))
+
         if op == 'routes.v2.create':
             return api_create_route_v2(payload=params)
 
@@ -2008,6 +4838,12 @@ def api_gateway(payload: GatewayPayload):
 
         if op == 'fleet.v2.list':
             return api_fleet_v2(
+                airline_id=str(params.get('airline_id') or ''),
+                world_id=params.get('world_id'),
+            )
+
+        if op == 'aircraft.v2.delivery_queue':
+            return api_aircraft_delivery_queue_v2(
                 airline_id=str(params.get('airline_id') or ''),
                 world_id=params.get('world_id'),
             )
@@ -2036,6 +4872,158 @@ def api_gateway(payload: GatewayPayload):
             if not record_id:
                 raise HTTPException(status_code=400, detail='record_id required')
             return api_ifs_services_delete_v2(record_id=str(record_id))
+
+        if op == 'pages.content.get':
+            return api_pages_content_get()
+
+        if op == 'pages.content.set':
+            return api_pages_content_set({'pages': params.get('pages')})
+
+        if op == 'wiki.content.get':
+            return api_wiki_content_get()
+
+        if op == 'wiki.content.set':
+            return api_wiki_content_set({
+                'categories': params.get('categories'),
+                'articles': params.get('articles'),
+            })
+
+        if op == 'profile.get':
+            return api_profile_get(request)
+
+        if op == 'profile.update':
+            return api_profile_set(params, request)
+
+        if op == 'news.content.get':
+            return api_news_content_get()
+
+        if op == 'news.content.set':
+            return api_news_content_set({'articles': params.get('articles')})
+
+        if op == 'platform.summary.get':
+            return api_platform_summary()
+
+        if op == 'landing.content.get':
+            return api_landing_content_get()
+
+        if op == 'landing.content.set':
+            return api_landing_content_set({
+                'features': params.get('features'),
+                'screenshots': params.get('screenshots'),
+            })
+
+        if op == 'admin.dashboard.summary':
+            return api_admin_dashboard_summary()
+
+        if op == 'admin.users.list':
+            return api_admin_users_list()
+
+        if op == 'admin.users.action':
+            return api_admin_users_action({'user_id': params.get('user_id') or params.get('userId'), 'action': params.get('action')})
+
+        if op == 'admin.worlds.list':
+            return api_admin_worlds_list()
+
+        if op == 'admin.worlds.action':
+            return api_admin_worlds_action({'world_id': params.get('world_id') or params.get('worldId'), 'action': params.get('action')})
+
+        if op == 'admin.worlds.create':
+            return api_admin_worlds_create({
+                'name': params.get('name'),
+                'players': params.get('players'),
+                'max_players': params.get('max_players') or params.get('maxPlayers'),
+                'start_year': params.get('start_year') or params.get('startYear'),
+                'tick_interval_minutes': params.get('tick_interval_minutes') or params.get('tickRateMinutes'),
+            })
+
+        if op == 'admin.worlds.delete':
+            return api_admin_worlds_delete({'world_id': params.get('world_id') or params.get('worldId')})
+
+        if op == 'admin.worlds.update':
+            return api_admin_worlds_update({
+                'world_id': params.get('world_id') or params.get('worldId'),
+                'name': params.get('name'),
+                'max_players': params.get('max_players') or params.get('maxPlayers'),
+                'tick_interval_minutes': params.get('tick_interval_minutes') or params.get('tickRateMinutes'),
+                'start_year': params.get('start_year') or params.get('startYear'),
+                'economy': params.get('economy'),
+                'difficulty': params.get('difficulty'),
+                'status': params.get('status'),
+            })
+
+        if op == 'admin.aircraft.list':
+            return api_admin_aircraft_list()
+
+        if op == 'admin.staff.list':
+            return api_admin_staff_get()
+
+        if op == 'admin.staff.set':
+            return api_admin_staff_set({'staff': params.get('staff')})
+
+        if op == 'admin.registration.get':
+            return api_admin_registration_get()
+
+        if op == 'admin.registration.set':
+            return api_admin_registration_set({
+                'settings': params.get('settings'),
+                'worlds': params.get('worlds'),
+                'invites': params.get('invites'),
+            })
+
+        if op == 'admin.discord.get':
+            return api_admin_discord_get()
+
+        if op == 'admin.discord.set':
+            return api_admin_discord_set({
+                'stats': params.get('stats'),
+                'botInfo': params.get('botInfo'),
+                'commands': params.get('commands'),
+                'logs': params.get('logs'),
+            })
+
+        if op == 'discord.link.generate':
+            return api_discord_link_generate(request)
+
+        if op == 'discord.link.status':
+            return api_discord_link_status(request)
+
+        if op == 'discord.link.disconnect':
+            return api_discord_link_disconnect(request)
+
+        if op == 'discord.link.claim':
+            return api_discord_link_claim(params)
+
+        if op == 'discord.notify.preferences.get':
+            return api_discord_notify_preferences(
+                discord_id=str(params.get('discord_id') or params.get('discordId') or ''),
+                request=request,
+            )
+
+        if op == 'discord.notify.preferences.set':
+            return api_discord_notify_preferences_set(params, request)
+
+        if op == 'discord.notify.feed':
+            return api_discord_notify_feed(
+                discord_id=str(params.get('discord_id') or params.get('discordId') or ''),
+                request=request,
+                limit=_safe_int(params.get('limit') or 20),
+                include_read=bool(params.get('include_read') if params.get('include_read') is not None else params.get('includeRead')),
+            )
+
+        if op == 'discord.notify.ack':
+            return api_discord_notify_ack(params, request)
+
+        if op == 'admin.finances.get':
+            return api_admin_finances_get()
+
+        if op == 'admin.finances.set':
+            return api_admin_finances_set({
+                'settings': params.get('settings'),
+                'history': params.get('history'),
+            })
+
+        if op == 'admin.system.status.get':
+            return api_admin_system_status_get()
 
         raise HTTPException(status_code=400, detail=f'Unsupported gateway operation: {op}')
     except HTTPException:
@@ -2071,8 +5059,190 @@ def _resolve_world_id(world_ref: Optional[str]) -> Optional[str]:
         if worlds:
             return worlds[0].get('id')
     except Exception:
-        return None
-    return None
+        pass
+
+    return _resolve_world_id_local(world_ref)
+
+
+# --- Pricing helpers (ported from frontend RouteCreator/CargoPricingStep) ---
+def calculate_flight_cost(distance: float, aircraft: Dict[str, Any]) -> Dict[str, Any]:
+    # total seats
+    seats = aircraft.get('seats') if aircraft else None
+    if isinstance(seats, dict):
+        total_seats = int(seats.get('economy', 0) + seats.get('business', 0) + seats.get('first', 0) + seats.get('premiumEconomy', 0))
+    else:
+        try:
+            total_seats = int(seats)
+        except Exception:
+            total_seats = 180
+
+    # Fuel cost (assumes aircraft.fuelConsumption is $/km)
+    fuel_consumption = float(aircraft.get('fuelConsumption') or 4.5)
+    fuel_cost = distance * fuel_consumption
+
+    # Crew costs
+    flight_hours = distance / 800.0 if distance > 0 else 1.0
+    crew_size = 2
+    hourly_rate = 150
+    category = str(aircraft.get('category') or '').lower()
+    if category in ('wide-body', 'long-haul'):
+        crew_size = 3
+        hourly_rate = 180
+
+    cabin_crew = math.ceil(max(1, total_seats) / 50.0)
+    cabin_crew_rate = 35
+
+    crew_cost = (crew_size * hourly_rate * flight_hours) + (cabin_crew * cabin_crew_rate * flight_hours)
+
+    # Airport fees
+    landing_fee = 2500 if category in ('wide-body', 'long-haul') else 1500
+    navigation_fee = distance * 0.15
+    ground_handling = max(0, total_seats) * 3
+    airport_fees = (landing_fee + navigation_fee + ground_handling) * 2
+
+    # Maintenance
+    maintenance_cost = distance * 0.8
+
+    # Overhead
+    overhead = (fuel_cost + crew_cost + airport_fees + maintenance_cost) * 0.15
+
+    total_cost = fuel_cost + crew_cost + airport_fees + maintenance_cost + overhead
+    cost_per_seat = (total_cost / total_seats) if total_seats > 0 else 0
+
+    return {
+        'fuelCost': fuel_cost,
+        'crewCost': crew_cost,
+        'airportFees': airport_fees,
+        'maintenanceCost': maintenance_cost,
+        'overhead': overhead,
+        'totalCost': total_cost,
+        'costPerSeat': cost_per_seat,
+    }
+
+
+def calculate_recommended_prices(distance: float, aircraft: Optional[Dict[str, Any]] = None, load_factor: float = 0.85) -> Dict[str, Any]:
+    # cargo-only aircraft -> zeros for passenger prices
+    if isinstance(aircraft, dict) and str(aircraft.get('aircraftType') or '').lower() == 'cargo':
+        return {
+            'economy': 0,
+            'premiumEconomy': 0,
+            'business': 0,
+            'first': 0,
+            'costBreakdown': {
+                'fuelCost': 0,
+                'crewCost': 0,
+                'airportFees': 0,
+                'maintenanceCost': 0,
+                'overhead': 0,
+                'totalCost': 0,
+                'costPerSeat': 0,
+            },
+            'breakeven': {'economy': 0},
+        }
+
+    default_aircraft = {'fuelConsumption': 4.5, 'seats': 180, 'category': 'narrow-body'}
+    selected = aircraft if isinstance(aircraft, dict) else default_aircraft
+
+    cost_breakdown = calculate_flight_cost(distance, selected)
+
+    seats = selected.get('seats')
+    if isinstance(seats, dict):
+        total_seats = int(seats.get('economy', 0) + seats.get('business', 0) + seats.get('first', 0) + seats.get('premiumEconomy', 0))
+    else:
+        try:
+            total_seats = int(seats)
+        except Exception:
+            total_seats = 180
+
+    seat_config = selected.get('seatConfiguration') or {
+        'economy': math.floor(total_seats * 0.85),
+        'premiumEconomy': math.floor(total_seats * 0.08),
+        'business': math.floor(total_seats * 0.05),
+        'firstClass': math.floor(total_seats * 0.02),
+    }
+
+    sold_seats = {
+        'economy': math.floor(seat_config.get('economy', 0) * load_factor),
+        'premiumEconomy': math.floor(seat_config.get('premiumEconomy', 0) * load_factor),
+        'business': math.floor(seat_config.get('business', 0) * load_factor),
+        'firstClass': math.floor(seat_config.get('firstClass', 0) * load_factor),
+    }
+
+    # Target revenue (25% margin)
+    target_revenue = cost_breakdown.get('totalCost', 0) * 1.25
+
+    revenue_distribution = {
+        'economy': 1.0,
+        'premiumEconomy': 1.8,
+        'business': 3.5,
+        'firstClass': 6.0,
+    }
+
+    total_weight = (
+        sold_seats['economy'] * revenue_distribution['economy'] +
+        sold_seats['premiumEconomy'] * revenue_distribution['premiumEconomy'] +
+        sold_seats['business'] * revenue_distribution['business'] +
+        sold_seats['firstClass'] * revenue_distribution['firstClass']
+    )
+
+    base_revenue_unit = (target_revenue / total_weight) if total_weight > 0 else 0
+
+    economy = int(round(base_revenue_unit * revenue_distribution['economy']))
+    premium = int(round(base_revenue_unit * revenue_distribution['premiumEconomy']))
+    business = int(round(base_revenue_unit * revenue_distribution['business']))
+    first = int(round(base_revenue_unit * revenue_distribution['firstClass']))
+
+    breakeven = {
+        'economy': int(round(cost_breakdown.get('costPerSeat', 0))),
+        'premiumEconomy': int(round(cost_breakdown.get('costPerSeat', 0) * 1.5)),
+        'business': int(round(cost_breakdown.get('costPerSeat', 0) * 2.5)),
+        'first': int(round(cost_breakdown.get('costPerSeat', 0) * 4.0)),
+    }
+
+    return {
+        'economy': economy,
+        'premiumEconomy': premium,
+        'business': business,
+        'first': first,
+        'costBreakdown': cost_breakdown,
+        'breakeven': breakeven,
+    }
+
+
+def calculate_recommended_cargo_price(distance: float, aircraft: Optional[Dict[str, Any]] = None) -> float:
+    base_price_per_kg = 1.5
+    distance_price_per_kg = distance * 0.001
+    value = base_price_per_kg + distance_price_per_kg
+    return round(value, 2)
+
+
+@app.post('/api/pricing/recommended')
+def api_pricing_recommended(payload: Dict[str, Any]):
+    try:
+        distance = float(payload.get('distance') or 0)
+    except Exception:
+        distance = 0.0
+    aircraft = payload.get('aircraft') if isinstance(payload.get('aircraft'), dict) else None
+    try:
+        load_factor = float(payload.get('loadFactor') or 0.85)
+    except Exception:
+        load_factor = 0.85
+
+    result = calculate_recommended_prices(distance, aircraft, load_factor)
+    return {'ok': True, **result}
+
+
+@app.post('/api/pricing/recommended-cargo')
+def api_pricing_recommended_cargo(payload: Dict[str, Any]):
+    try:
+        distance = float(payload.get('distance') or 0)
+    except Exception:
+        distance = 0.0
+    aircraft = payload.get('aircraft') if isinstance(payload.get('aircraft'), dict) else None
+    price = calculate_recommended_cargo_price(distance, aircraft)
+    return {'ok': True, 'pricePerKg': price}
+
+
 
 
 def _resolve_user_airline(user_id: str, world_id: Optional[str] = None) -> Optional[dict]:
@@ -2117,12 +5287,7 @@ def _color_for_airline(seed_value: str) -> str:
 
 
 def _daily_finance_collection_candidates() -> List[str]:
-    return [
-        'airline_daily_finance',
-        'airline_daily_finances',
-        'airline_daily_fi',
-        'airline_daily_fin',
-    ]
+    return ['airline_daily_finance']
 
 
 def _try_get_daily_finance(airline_id: str, world_id: Optional[str] = None) -> List[dict]:
@@ -2152,6 +5317,11 @@ def _try_create_daily_finance(payload: dict):
 @app.get('/api/aircraft_types')
 def api_aircraft_types():
     try:
+        _seed_aircraft_types_if_needed(force=False)
+        _remove_duplicate_aircraft_types()
+        _remove_cargo_aircraft_types()
+        _remove_military_aircraft_types()
+
         items = _get_items(pocketbase_client.get_records('aircraft_types', params={'perPage': 500, 'sort': '+production_start_year,+manufacturer,+model'}))
         if not items:
             _seed_aircraft_types_if_needed(force=False)
@@ -2172,6 +5342,24 @@ def api_aircraft_types():
                 str(x.get('model') or ''),
             ),
         )
+
+        deduped_items: List[dict] = []
+        seen_keys: set[str] = set()
+        for item in items:
+            manufacturer = str(item.get('manufacturer') or '').strip().lower()
+            model = str(item.get('model') or '').strip().lower()
+            start_year = str(item.get('production_start_year') or '').strip()
+            end_year = str(item.get('production_end_year') or '').strip()
+            dedupe_key = f'{manufacturer}|{model}|{start_year}|{end_year}'
+            if not manufacturer or not model:
+                dedupe_key = f'{manufacturer}|{model}|{str(item.get("id") or "").strip()}'
+            if dedupe_key in seen_keys:
+                continue
+            seen_keys.add(dedupe_key)
+            deduped_items.append(item)
+
+        items = deduped_items
+
         result = []
         for item in items:
             model = item.get('model') or ''
@@ -2188,6 +5376,7 @@ def api_aircraft_types():
                 'production_start_year': item.get('production_start_year'),
                 'production_end_year': item.get('production_end_year'),
                 'lifespan_years': item.get('lifespan_years') or DEFAULT_LIFESPAN_YEARS,
+                'turnaround': item.get('turnaround') or _estimate_turnaround_minutes(item),
                 'image': f'/aircrafts/{model_slug}.jpg' if model_slug else None,
             })
         return result
@@ -2209,6 +5398,7 @@ def api_aircraft_types():
                 'production_start_year': item.get('production_start_year'),
                 'production_end_year': item.get('production_end_year'),
                 'lifespan_years': item.get('lifespan_years') or DEFAULT_LIFESPAN_YEARS,
+                'turnaround': item.get('turnaround') or _estimate_turnaround_minutes(item),
                 'image': f'/aircrafts/{model_slug}.jpg' if model_slug else None,
             })
         return result
@@ -2226,6 +5416,620 @@ def api_seed_reference_data(force: bool = False):
         'aircraft_total_reference': len(REFERENCE_AIRCRAFT_TYPES),
         'airport_demand_total_reference': len(_reference_airport_demand_records()),
         'max_airlines_per_user': MAX_AIRLINES_PER_USER,
+    }
+
+
+@app.get('/api/admin/access-list')
+def api_admin_access_list():
+    """Return admin access list from PocketBase fm_users for frontend admin route guard."""
+
+    def _truthy(value: Any) -> bool:
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return False
+        text = str(value).strip().lower()
+        return text in {'1', 'true', 'yes', 'y', 'on'}
+
+    emails: set[str] = set()
+    user_ids: set[str] = set()
+    usernames: set[str] = set()
+
+    try:
+        users = _get_items(pocketbase_client.get_records('fm_users', params={'perPage': 1000}))
+    except Exception:
+        users = []
+
+    for user in users:
+        role = str(user.get('role') or '').strip().lower()
+        is_admin = (
+            role == 'admin'
+            or _truthy(user.get('isAdmin'))
+            or _truthy(user.get('is_admin'))
+            or _truthy(user.get('admin'))
+        )
+        if not is_admin:
+            continue
+
+        uid = str(user.get('id') or '').strip()
+        if uid:
+            user_ids.add(uid)
+
+        email = str(user.get('email') or '').strip().lower()
+        if email:
+            emails.add(email)
+
+        username = str(user.get('username') or '').strip().lower()
+        if username:
+            usernames.add(username)
+
+    return {
+        'emails': sorted(emails),
+        'userIds': sorted(user_ids),
+        'usernames': sorted(usernames),
+        'source': 'pocketbase',
+    }
+
+
+def _truthy_flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    text = str(value).strip().lower()
+    return text in {'1', 'true', 'yes', 'y', 'on'}
+
+
+def _classify_aircraft_category(record: Dict[str, Any]) -> str:
+    seats = _safe_int(record.get('seats') or record.get('capacity') or 0)
+    cruise = _safe_float(record.get('cruise_speed_kts') or record.get('cruise_speed') or 0)
+
+    if cruise > 0 and cruise < 300:
+        return 'turboprop'
+    if seats <= 110:
+        return 'regional'
+    if seats <= 240:
+        return 'narrow-body'
+    return 'wide-body'
+
+
+@app.get('/api/admin/aircraft/list')
+def api_admin_aircraft_list():
+    aircraft_types = []
+    try:
+        aircraft_types = _get_items(pocketbase_client.get_records('aircraft_types', params={'perPage': 2000}))
+    except Exception:
+        aircraft_types = []
+
+    if not aircraft_types:
+        aircraft_types = REFERENCE_AIRCRAFT_TYPES
+
+    current_year = datetime.datetime.utcnow().year
+    result = []
+
+    for rec in aircraft_types:
+        if not isinstance(rec, dict):
+            continue
+
+        manufacturer = str(rec.get('manufacturer') or 'Unknown')
+        model = str(rec.get('model') or rec.get('name') or 'Unknown')
+        first_flight = _safe_int(rec.get('first_flight_year') or rec.get('production_start_year') or rec.get('firstFlight') or 0)
+        available_from = _safe_int(rec.get('production_start_year') or rec.get('available_from') or first_flight or 0)
+        available_to_raw = rec.get('production_end_year')
+        available_to = _safe_int(available_to_raw) if available_to_raw is not None else None
+
+        purchase_price = _safe_float(
+            rec.get('base_acquisition_cost')
+            or rec.get('purchasePrice')
+            or rec.get('purchase_price')
+            or rec.get('price')
+            or 0.0,
+            0.0,
+        )
+        lease_cost = _safe_float(rec.get('leaseCost') or rec.get('lease_cost') or 0.0, 0.0)
+        if lease_cost <= 0 and purchase_price > 0:
+            lease_cost = purchase_price * 0.0032
+
+        production_status = str(rec.get('productionStatus') or rec.get('production_status') or '').strip().lower()
+        if production_status not in {'in-production', 'discontinued'}:
+            if available_to is None or available_to >= current_year:
+                production_status = 'in-production'
+            else:
+                production_status = 'discontinued'
+
+        entry = {
+            'id': str(rec.get('id') or f"{manufacturer.lower()}-{model.lower().replace(' ', '-')[:40]}"),
+            'manufacturer': manufacturer,
+            'model': model,
+            'seats': _safe_int(rec.get('seats') or rec.get('capacity') or 0),
+            'range': _safe_int(rec.get('range_km') or rec.get('range') or 0),
+            'fuelConsumption': round(_safe_float(rec.get('fuel_burn_per_hr') or rec.get('fuelConsumption') or rec.get('fuel_consumption') or 0.0), 3),
+            'purchasePrice': int(max(0.0, purchase_price)),
+            'leaseCost': int(max(0.0, lease_cost)),
+            'category': _classify_aircraft_category(rec),
+            'firstFlight': first_flight,
+            'availableFrom': available_from,
+            'availableTo': available_to,
+            'productionStatus': production_status,
+        }
+        result.append(entry)
+
+    return {'ok': True, 'aircraft': result}
+
+
+@app.get('/api/admin/users/list')
+def api_admin_users_list():
+    users = []
+    airlines = []
+    worlds = []
+    airports = []
+
+    try:
+        users = _get_items(pocketbase_client.get_records('fm_users', params={'perPage': 5000}))
+    except Exception:
+        users = []
+
+    try:
+        airlines = _get_items(pocketbase_client.get_records('airlines', params={'perPage': 5000}))
+    except Exception:
+        airlines = []
+
+    try:
+        worlds = _get_items(pocketbase_client.get_records('worlds', params={'perPage': 1000}))
+    except Exception:
+        worlds = []
+
+    try:
+        airports = _get_items(pocketbase_client.get_records('airports', params={'perPage': 5000}))
+    except Exception:
+        airports = []
+
+    world_by_id = {str(world.get('id')): world for world in worlds if world.get('id')}
+    airport_by_id = {str(airport.get('id')): airport for airport in airports if airport.get('id')}
+
+    airlines_by_user: Dict[str, List[dict]] = {}
+    for airline in airlines:
+        uid = str(airline.get('user') or '').strip()
+        if not uid:
+            continue
+        airlines_by_user.setdefault(uid, []).append(airline)
+
+    result = []
+    for user in users:
+        user_id = str(user.get('id') or '').strip()
+        if not user_id:
+            continue
+
+        user_role = str(user.get('role') or '').strip().lower()
+        if user_role not in {'player', 'moderator', 'admin'}:
+            user_role = 'player'
+
+        if _truthy_flag(user.get('banned')):
+            status = 'banned'
+        elif _truthy_flag(user.get('suspended')):
+            status = 'suspended'
+        else:
+            status = 'active'
+
+        user_airlines = []
+        for airline in airlines_by_user.get(user_id, []):
+            world_id = str(airline.get('world') or '').strip()
+            world = world_by_id.get(world_id) or {}
+
+            hub_id = str(airline.get('headquarters') or '').strip()
+            hub_rec = airport_by_id.get(hub_id) or {}
+            hub_code = str(hub_rec.get('iata_code') or hub_rec.get('code') or hub_rec.get('icao_code') or 'N/A')
+
+            user_airlines.append({
+                'name': str(airline.get('name') or 'Airline'),
+                'icao': str(airline.get('icao_code') or airline.get('icao') or '---'),
+                'hub': hub_code,
+                'worldId': world_id,
+                'worldName': str(world.get('name') or world_id or 'Unknown world'),
+                'cash': _safe_float(airline.get('balance'), 0.0),
+                'fleet': _safe_int(airline.get('fleet_count') or airline.get('aircraft_count') or 0),
+                'routes': _safe_int(airline.get('routes_count') or airline.get('routes') or 0),
+                'reputation': _safe_int(airline.get('reputation') or 0),
+            })
+
+        registered_dt = _parse_iso_to_datetime(user.get('created'))
+        last_online_dt = _parse_iso_to_datetime(user.get('lastLogin') or user.get('last_login') or user.get('updated'))
+
+        result.append({
+            'id': user_id,
+            'username': str(user.get('username') or user.get('name') or user.get('email') or f'user-{user_id[:6]}'),
+            'email': str(user.get('email') or ''),
+            'role': user_role,
+            'status': status,
+            'registeredDate': (registered_dt.strftime('%Y-%m-%d') if registered_dt else ''),
+            'lastOnline': (last_online_dt.strftime('%Y-%m-%d %H:%M') if last_online_dt else 'Unknown'),
+            'totalPlaytime': str(user.get('total_playtime') or user.get('playtime') or '0h'),
+            'airlines': user_airlines,
+            'warnings': _safe_int(user.get('warnings') or user.get('warn_count') or 0),
+            'isPremium': _truthy_flag(user.get('premium') or user.get('is_premium') or user.get('pro')),
+            'discordId': str(user.get('discord_id') or user.get('discord') or '') or None,
+        })
+
+    return {'ok': True, 'users': result}
+
+
+@app.post('/api/admin/users/action')
+def api_admin_users_action(payload: Dict[str, Any]):
+    user_id = str(payload.get('user_id') or payload.get('userId') or '').strip()
+    action = str(payload.get('action') or '').strip().lower()
+
+    if not user_id:
+        raise HTTPException(status_code=400, detail='user_id is required')
+    if action not in {'ban', 'unban', 'warn', 'activate', 'suspend'}:
+        raise HTTPException(status_code=400, detail='unsupported action')
+
+    try:
+        user = pocketbase_client.get_record('fm_users', user_id)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'user load failed: {e}')
+
+    warnings = _safe_int(user.get('warnings') or user.get('warn_count') or 0)
+    patch: Dict[str, Any] = {}
+
+    if action == 'ban':
+        patch['banned'] = True
+        patch['suspended'] = False
+    elif action == 'unban':
+        patch['banned'] = False
+        patch['suspended'] = False
+        patch['warnings'] = 0
+    elif action == 'warn':
+        patch['warnings'] = warnings + 1
+    elif action == 'suspend':
+        patch['suspended'] = True
+        patch['banned'] = False
+    elif action == 'activate':
+        patch['suspended'] = False
+        patch['banned'] = False
+
+    try:
+        updated = pocketbase_client.update_record('fm_users', user_id, patch)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'user update failed: {e}')
+
+    return {
+        'ok': True,
+        'action': action,
+        'user': {
+            'id': str(updated.get('id') or user_id),
+            'banned': _truthy_flag(updated.get('banned')),
+            'suspended': _truthy_flag(updated.get('suspended')),
+            'warnings': _safe_int(updated.get('warnings') or updated.get('warn_count') or patch.get('warnings') or 0),
+        },
+    }
+
+
+@app.get('/api/admin/worlds/list')
+def api_admin_worlds_list():
+    worlds = []
+    airlines = []
+    routes = []
+
+    try:
+        worlds = _get_items(pocketbase_client.get_records('worlds', params={'perPage': 1000}))
+    except Exception:
+        worlds = []
+
+    try:
+        airlines = _get_items(pocketbase_client.get_records('airlines', params={'perPage': 5000}))
+    except Exception:
+        airlines = []
+
+    try:
+        routes = _get_items(pocketbase_client.get_records('routes', params={'perPage': 5000}))
+    except Exception:
+        routes = []
+
+    airlines_by_world: Dict[str, List[dict]] = {}
+    for airline in airlines:
+        wid = str(airline.get('world') or '').strip()
+        if wid:
+            airlines_by_world.setdefault(wid, []).append(airline)
+
+    routes_by_world: Dict[str, List[dict]] = {}
+    for route in routes:
+        wid = str(route.get('world_id') or route.get('world') or '').strip()
+        if wid:
+            routes_by_world.setdefault(wid, []).append(route)
+
+    result = []
+    for world in worlds:
+        wid = str(world.get('id') or '').strip()
+        if not wid:
+            continue
+
+        world_airlines = airlines_by_world.get(wid, [])
+        world_routes = routes_by_world.get(wid, [])
+        players = _safe_int(world.get('players') or world.get('player_count') or 0)
+        paused = _truthy_flag(world.get('paused'))
+        offline = _truthy_flag(world.get('offline') or world.get('disabled'))
+
+        if offline:
+            status = 'offline'
+        elif paused:
+            status = 'maintenance'
+        else:
+            status = 'online'
+
+        max_players = _safe_int(world.get('max_players') or world.get('maxPlayers') or 2000)
+        if max_players <= 0:
+            max_players = 2000
+
+        total_revenue = 0.0
+        reputation_sum = 0.0
+        reputation_count = 0
+        for airline in world_airlines:
+            total_revenue += _safe_float(airline.get('balance') or airline.get('net_worth') or 0.0)
+            rep = _safe_float(airline.get('reputation'), -1)
+            if rep >= 0:
+                reputation_sum += rep
+                reputation_count += 1
+
+        created_dt = _parse_iso_to_datetime(world.get('created'))
+        available_from_dt = _parse_iso_to_datetime(world.get('available_from') or world.get('starts_at') or world.get('created'))
+        available_to_dt = _parse_iso_to_datetime(world.get('available_to') or world.get('ends_at'))
+
+        tick_minutes = _safe_int(world.get('tick_interval_minutes') or world.get('tick_interval') or 30)
+        if tick_minutes <= 0:
+            tick_minutes = 30
+
+        result.append({
+            'id': wid,
+            'name': str(world.get('name') or world.get('title') or f'World {wid[:6]}'),
+            'region': _guess_region_label(world.get('name') or world.get('slug') or world.get('serverId') or ''),
+            'status': status,
+            'players': players,
+            'maxPlayers': max_players,
+            'airlines': len(world_airlines),
+            'totalFlights': len(world_routes),
+            'uptime': str(world.get('uptime') or ('99.90%' if status == 'online' else '0%')),
+            'cpu': _safe_int(world.get('cpu_usage') or world.get('cpu') or (45 if status == 'online' else 0)),
+            'memory': _safe_int(world.get('memory_usage') or world.get('memory') or (60 if status == 'online' else 0)),
+            'difficulty': str(world.get('difficulty') or 'Medium'),
+            'tickRate': f'{tick_minutes} min',
+            'currentTurn': _safe_int(world.get('turn') or 0),
+            'startYear': _safe_int(world.get('start_year') or world.get('year') or 1950),
+            'currentYear': _safe_int(world.get('year') or 1950),
+            'economy': str(world.get('economy') or world.get('economy_state') or 'Stable'),
+            'totalRevenue': total_revenue,
+            'avgReputation': (_safe_int(reputation_sum / reputation_count) if reputation_count > 0 else 0),
+            'createdDate': created_dt.strftime('%Y-%m-%d') if created_dt else '',
+            'availableFrom': available_from_dt.strftime('%Y-%m-%d') if available_from_dt else '',
+            'availableTo': available_to_dt.strftime('%Y-%m-%d') if available_to_dt else '',
+            'version': str(world.get('version') or '0.1-alpha'),
+        })
+
+    return {'ok': True, 'worlds': result}
+
+
+@app.post('/api/admin/worlds/action')
+def api_admin_worlds_action(payload: Dict[str, Any]):
+    world_id = str(payload.get('world_id') or payload.get('worldId') or '').strip()
+    action = str(payload.get('action') or '').strip().lower()
+
+    if not world_id:
+        raise HTTPException(status_code=400, detail='world_id is required')
+    if action not in {'start', 'stop', 'restart', 'advance'}:
+        raise HTTPException(status_code=400, detail='unsupported action')
+
+    if action == 'start':
+        started = api_game_start(world=world_id, turn_minutes=30, days_per_turn=1)
+        return {'ok': True, 'action': action, 'world_id': world_id, 'result': started}
+
+    if action == 'stop':
+        stopped = api_game_stop(world=world_id)
+        return {'ok': True, 'action': action, 'world_id': world_id, 'result': stopped}
+
+    if action == 'restart':
+        api_game_stop(world=world_id)
+        restarted = api_game_start(world=world_id, turn_minutes=30, days_per_turn=1)
+        return {'ok': True, 'action': action, 'world_id': world_id, 'result': restarted}
+
+    advanced = api_game_advance(world=world_id)
+    return {'ok': True, 'action': action, 'world_id': world_id, 'result': advanced}
+
+
+@app.post('/api/admin/worlds/create')
+def api_admin_worlds_create(payload: Dict[str, Any]):
+    name = str(payload.get('name') or '').strip()
+    if not name:
+        raise HTTPException(status_code=400, detail='name is required')
+
+    players = _safe_int(payload.get('players') or 0)
+    if players < 0:
+        players = 0
+
+    max_players = _safe_int(payload.get('max_players') or payload.get('maxPlayers') or 2000)
+    if max_players <= 0:
+        max_players = 2000
+
+    start_year = _safe_int(payload.get('start_year') or payload.get('startYear') or 1950)
+    if start_year <= 0:
+        start_year = 1950
+
+    tick_interval_minutes = _safe_int(payload.get('tick_interval_minutes') or payload.get('tickRateMinutes') or 30)
+    if tick_interval_minutes <= 0:
+        tick_interval_minutes = 30
+
+    pb_payload = {
+        'name': name,
+        'players': players,
+        'max_players': max_players,
+        'year': start_year,
+        'start_year': start_year,
+        'turn': 0,
+        'day': 1,
+        'tick_interval_minutes': tick_interval_minutes,
+        'paused': True,
+    }
+
+    try:
+        created = pocketbase_client.create_record('worlds', pb_payload)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'world create failed: {e}')
+
+    return {
+        'ok': True,
+        'world': {
+            'id': str(created.get('id') or ''),
+            'name': str(created.get('name') or name),
+            'players': _safe_int(created.get('players') or players),
+            'maxPlayers': _safe_int(created.get('max_players') or max_players),
+            'status': 'maintenance' if _truthy_flag(created.get('paused')) else 'online',
+            'createdDate': (_parse_iso_to_datetime(created.get('created')).strftime('%Y-%m-%d') if _parse_iso_to_datetime(created.get('created')) else ''),
+        },
+    }
+
+
+@app.post('/api/admin/worlds/delete')
+def api_admin_worlds_delete(payload: Dict[str, Any]):
+    world_id = str(payload.get('world_id') or payload.get('worldId') or '').strip()
+    if not world_id:
+        raise HTTPException(status_code=400, detail='world_id is required')
+
+    world_filter = world_id.replace('"', '\\"')
+
+    def _collect_ids(collection: str, flt: str) -> List[str]:
+        try:
+            records = _get_items(
+                pocketbase_client.get_records(
+                    collection,
+                    params={'perPage': 5000, 'filter': flt},
+                )
+            )
+            return [str(r.get('id')) for r in records if r.get('id')]
+        except Exception:
+            return []
+
+    def _delete_many(collection: str, ids: List[str]) -> int:
+        deleted = 0
+        for record_id in ids:
+            try:
+                pocketbase_client.delete_record(collection, record_id)
+                deleted += 1
+            except Exception:
+                continue
+        return deleted
+
+    try:
+        try:
+            api_game_stop(world=world_id)
+        except Exception:
+            pass
+
+        deleted_counts: Dict[str, int] = {}
+
+        ifs_ids = _collect_ids('ifs_services', f'world = "{world_filter}"')
+        if ifs_ids:
+            deleted_counts['ifs_services'] = _delete_many('ifs_services', ifs_ids)
+
+        route_ids = _collect_ids('routes', f'world_id = "{world_filter}"')
+        if route_ids:
+            deleted_counts['routes'] = _delete_many('routes', route_ids)
+
+        fleet_ids = _collect_ids('aircraft_world', f'world_id = "{world_filter}"')
+        if fleet_ids:
+            deleted_counts['aircraft_world'] = _delete_many('aircraft_world', fleet_ids)
+
+        demand_ids = _collect_ids('airport_demand', f'world_id = "{world_filter}"')
+        if demand_ids:
+            deleted_counts['airport_demand'] = _delete_many('airport_demand', demand_ids)
+
+        notification_ids = _collect_ids('notifications', f'world_id = "{world_filter}"')
+        if notification_ids:
+            deleted_counts['notifications'] = _delete_many('notifications', notification_ids)
+
+        finance_ids = _collect_ids('daily_finance', f'world_id = "{world_filter}"')
+        if finance_ids:
+            deleted_counts['daily_finance'] = _delete_many('daily_finance', finance_ids)
+
+        airline_ids = _collect_ids('airlines', f'world = "{world_filter}"')
+        if airline_ids:
+            deleted_counts['airlines'] = _delete_many('airlines', airline_ids)
+
+        pocketbase_client.delete_record('worlds', world_id)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'world delete failed: {e}')
+
+    return {'ok': True, 'world_id': world_id, 'deleted': deleted_counts}
+
+
+@app.post('/api/admin/worlds/update')
+def api_admin_worlds_update(payload: Dict[str, Any]):
+    world_id = str(payload.get('world_id') or payload.get('worldId') or '').strip()
+    if not world_id:
+        raise HTTPException(status_code=400, detail='world_id is required')
+
+    patch: Dict[str, Any] = {}
+
+    if payload.get('name') is not None:
+        name = str(payload.get('name') or '').strip()
+        if not name:
+            raise HTTPException(status_code=400, detail='name cannot be empty')
+        patch['name'] = name
+
+    if payload.get('max_players') is not None or payload.get('maxPlayers') is not None:
+        max_players = _safe_int(payload.get('max_players') or payload.get('maxPlayers') or 0)
+        if max_players <= 0:
+            raise HTTPException(status_code=400, detail='max_players must be > 0')
+        patch['max_players'] = max_players
+
+    if payload.get('tick_interval_minutes') is not None or payload.get('tickRateMinutes') is not None:
+        tick_minutes = _safe_int(payload.get('tick_interval_minutes') or payload.get('tickRateMinutes') or 0)
+        if tick_minutes <= 0:
+            raise HTTPException(status_code=400, detail='tick_interval_minutes must be > 0')
+        patch['tick_interval_minutes'] = tick_minutes
+
+    if payload.get('start_year') is not None or payload.get('startYear') is not None:
+        start_year = _safe_int(payload.get('start_year') or payload.get('startYear') or 0)
+        if start_year <= 0:
+            raise HTTPException(status_code=400, detail='start_year must be > 0')
+        patch['start_year'] = start_year
+
+    if payload.get('economy') is not None:
+        patch['economy'] = str(payload.get('economy') or 'Stable')
+
+    if payload.get('difficulty') is not None:
+        patch['difficulty'] = str(payload.get('difficulty') or 'Medium')
+
+    if payload.get('status') is not None:
+        status = str(payload.get('status') or '').strip().lower()
+        if status not in {'online', 'maintenance', 'offline'}:
+            raise HTTPException(status_code=400, detail='status must be online|maintenance|offline')
+        if status == 'online':
+            patch['paused'] = False
+            patch['disabled'] = False
+            patch['offline'] = False
+        elif status == 'maintenance':
+            patch['paused'] = True
+            patch['disabled'] = False
+            patch['offline'] = False
+        else:
+            patch['paused'] = True
+            patch['disabled'] = True
+            patch['offline'] = True
+
+    if not patch:
+        raise HTTPException(status_code=400, detail='no fields to update')
+
+    try:
+        updated = pocketbase_client.update_record('worlds', world_id, patch)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'world update failed: {e}')
+
+    return {
+        'ok': True,
+        'world': {
+            'id': str(updated.get('id') or world_id),
+            'name': str(updated.get('name') or ''),
+            'maxPlayers': _safe_int(updated.get('max_players') or patch.get('max_players') or 0),
+            'tickRateMinutes': _safe_int(updated.get('tick_interval_minutes') or patch.get('tick_interval_minutes') or 0),
+        },
     }
 
 
@@ -2256,6 +6060,12 @@ def api_dashboard_v2(user_id: str, world_id: Optional[str] = None):
         types_map = {t.get('id'): t for t in types}
 
         route_stats = []
+        aircraft_count_by_route: Dict[str, int] = {}
+        for aircraft in fleet:
+            rid = str(aircraft.get('route') or aircraft.get('current_route') or '').strip()
+            if rid:
+                aircraft_count_by_route[rid] = aircraft_count_by_route.get(rid, 0) + 1
+
         fuel_state = _get_fuel_state((world_record or {}).get('id') or airline.get('world'), advance=False)
         world_year = int((world_record or {}).get('year') or 1950)
         for route in routes:
@@ -2276,6 +6086,7 @@ def api_dashboard_v2(user_id: str, world_id: Optional[str] = None):
                 'profit': float(econ.get('profit') or 0),
                 'passengers': int(econ.get('total_passengers') or 0),
                 'demand_coverage': float(econ.get('demand_coverage') or 0),
+                'aircraft_count': int(aircraft_count_by_route.get(str(route.get('id')), 0)),
             })
 
         aircraft_stats_map: Dict[str, dict] = {}
@@ -2309,7 +6120,7 @@ def api_dashboard_v2(user_id: str, world_id: Optional[str] = None):
                 'day': d,
                 'month': m,
                 'year': y,
-                'income': float(row.get('income') or 0),
+                'income': float(row.get('revenue') or row.get('income') or 0),
                 'expenses': float(row.get('expenses') or 0),
                 'profit': float(row.get('profit') or 0),
             })
@@ -2337,10 +6148,40 @@ def api_dashboard_v2(user_id: str, world_id: Optional[str] = None):
         top_aircraft_loss = sorted(aircraft_stats, key=lambda x: x.get('profit', 0))[:5]
 
         latest = earnings[-1] if earnings else {'income': 0, 'expenses': 0, 'profit': 0}
+        passengers_today = int(sum(int(r.get('passengers') or 0) for r in route_stats))
         world_calendar = _calendar_from_world_day(
             int((world_record or {}).get('year') or 1950),
             int((world_record or {}).get('day') or 1),
         )
+        tick_interval_minutes = int((world_record or {}).get('tick_interval_minutes') or 30)
+        if tick_interval_minutes <= 0:
+            tick_interval_minutes = 30
+
+        last_tick_at_raw = (world_record or {}).get('last_tick_at')
+        now_utc = datetime.datetime.utcnow().replace(microsecond=0)
+        server_now_utc = f"{now_utc.isoformat()}Z"
+
+        last_tick_dt = None
+        if isinstance(last_tick_at_raw, str) and last_tick_at_raw.strip():
+            try:
+                normalized = last_tick_at_raw.strip()
+                if normalized.endswith('Z'):
+                    normalized = normalized[:-1] + '+00:00'
+                parsed = datetime.datetime.fromisoformat(normalized)
+                if parsed.tzinfo is not None:
+                    parsed = parsed.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+                last_tick_dt = parsed
+            except Exception:
+                last_tick_dt = None
+
+        if last_tick_dt is None:
+            last_tick_dt = now_utc
+
+        interval_seconds = max(60, int(tick_interval_minutes) * 60)
+        elapsed_seconds = max(0.0, (now_utc - last_tick_dt).total_seconds())
+        elapsed_mod = elapsed_seconds % interval_seconds
+        seconds_to_next_tick = int(interval_seconds - elapsed_mod) if elapsed_mod > 0 else interval_seconds
+
         return {
             'world': {
                 'id': (world_record or {}).get('id') or airline.get('world'),
@@ -2350,7 +6191,10 @@ def api_dashboard_v2(user_id: str, world_id: Optional[str] = None):
                 'day': world_calendar.get('day'),
                 'world_day': world_calendar.get('world_day'),
                 'date_iso': world_calendar.get('date_iso'),
-                'tick_interval_minutes': int((world_record or {}).get('tick_interval_minutes') or 30),
+                'tick_interval_minutes': tick_interval_minutes,
+                'last_tick_at': last_tick_at_raw,
+                'server_now_utc': server_now_utc,
+                'seconds_to_next_tick': seconds_to_next_tick,
                 'fuel_index': fuel_state.get('fuel_index'),
                 'fuel_index_change_pct': fuel_state.get('fuel_index_change_pct'),
                 'fuel_price_per_liter': fuel_state.get('fuel_price_per_liter'),
@@ -2370,10 +6214,12 @@ def api_dashboard_v2(user_id: str, world_id: Optional[str] = None):
                 'fleetCount': len(fleet),
                 'routesCount': len(routes),
                 'dailyIncome': float(latest.get('income') or 0),
+                'passengers': passengers_today,
             },
             'earnings': earnings,
             'topRoutes': {'profitable': top_routes_profit, 'loss': top_routes_loss},
             'topAircraft': {'profitable': top_aircraft_profit, 'loss': top_aircraft_loss},
+            'routeStats': route_stats,
             'routes': routes,
             'fleet': fleet,
         }
@@ -2459,9 +6305,13 @@ def api_leaderboard_v2(world_id: Optional[str] = None):
                 continue
 
             finance_row = latest_finance_by_airline.get(airline_id) or {}
-            daily_income = float(finance_row.get('income') or 0)
+            daily_income = float(finance_row.get('revenue') or finance_row.get('income') or 0)
             daily_expenses = float(finance_row.get('expenses') or 0)
             daily_profit = float(finance_row.get('profit') or (daily_income - daily_expenses))
+            balance = float(airline.get('balance') or 0)
+            founded_raw = str(airline.get('created') or airline.get('createdAt') or '')
+            founded_year = founded_raw[:4] if len(founded_raw) >= 4 and founded_raw[:4].isdigit() else ''
+            world_ref = str(airline.get('world') or resolved_world or '')
 
             entries.append({
                 'airlineId': airline_id,
@@ -2470,13 +6320,16 @@ def api_leaderboard_v2(world_id: Optional[str] = None):
                 'icaoCode': str(airline.get('icao_code') or airline.get('icao') or ''),
                 'logo': airline.get('logo_url') or '✈️',
                 'hq': _resolve_hq_iata(airline.get('headquarters')),
-                'netWorth': float(airline.get('balance') or 0),
+                'netWorth': balance,
+                'cash': balance,
                 'dailyRevenue': daily_income,
                 'dailyProfit': daily_profit,
                 'fleet': int(fleet_count_by_airline.get(airline_id, 0)),
                 'routes': int(route_count_by_airline.get(airline_id, 0)),
                 'passengers': int(finance_row.get('passengers') or 0),
                 'reputation': float(airline.get('reputation') or 50),
+                'founded': founded_year,
+                'serverId': world_ref,
             })
 
         def _rank(items: List[dict], key_name: str, top_n: int = 100) -> List[dict]:
@@ -2505,11 +6358,107 @@ def api_leaderboard_v2(world_id: Optional[str] = None):
 def api_routes_v2(airline_id: str, world_id: Optional[str] = None):
     try:
         flt = f'airline_id = "{airline_id}"'
+        resolved_world = None
         if world_id:
             resolved_world = _resolve_world_id(world_id) or world_id
             flt += f' && world_id = "{resolved_world}"'
+
         items = _get_items(pocketbase_client.get_records('routes', params={'perPage': 500, 'filter': flt}))
-        return items
+        if not items:
+            return []
+
+        fleet_filter = f'airline_id = "{airline_id}"'
+        if resolved_world:
+            fleet_filter += f' && world_id = "{resolved_world}"'
+        fleet = _get_items(pocketbase_client.get_records('aircraft_world', params={'perPage': 2000, 'filter': fleet_filter}))
+
+        type_ids = {str(ac.get('type_id') or ac.get('modelId') or '') for ac in (fleet or []) if ac.get('type_id') or ac.get('modelId')}
+        type_by_id: Dict[str, dict] = {}
+        for type_id in type_ids:
+            if not type_id:
+                continue
+            try:
+                type_by_id[type_id] = pocketbase_client.get_record('aircraft_types', type_id) or {}
+            except Exception:
+                type_by_id[type_id] = {}
+
+        config_ids = {
+            str(ac.get('configId') or ac.get('config_id') or ac.get('aircraft_config_id') or ac.get('seat_config_id') or '')
+            for ac in (fleet or [])
+            if ac.get('configId') or ac.get('config_id') or ac.get('aircraft_config_id') or ac.get('seat_config_id')
+        }
+        config_by_id: Dict[str, dict] = {}
+        for cfg_id in config_ids:
+            if not cfg_id:
+                continue
+            try:
+                config_by_id[cfg_id] = pocketbase_client.get_record('aircraft_configs', cfg_id) or {}
+            except Exception:
+                config_by_id[cfg_id] = {}
+
+        route_aircraft_map: Dict[str, List[dict]] = {}
+        for ac in (fleet or []):
+            route_ref = str(ac.get('route') or ac.get('current_route') or '')
+            if not route_ref:
+                continue
+            route_aircraft_map.setdefault(route_ref, []).append(ac)
+
+        enriched: List[dict] = []
+        for route in items:
+            route_id = str(route.get('id') or '')
+            assigned_aircraft = route_aircraft_map.get(route_id, [])
+            primary_aircraft = assigned_aircraft[0] if assigned_aircraft else {}
+            type_rec = type_by_id.get(str(primary_aircraft.get('type_id') or primary_aircraft.get('modelId') or '')) or {}
+
+            per_aircraft_display: List[str] = []
+            cabin_labels: List[str] = []
+            models: List[str] = []
+
+            for aircraft in assigned_aircraft:
+                current_type = type_by_id.get(str(aircraft.get('type_id') or aircraft.get('modelId') or '')) or {}
+                model_name = str(current_type.get('model') or route.get('aircraft_type') or 'Assigned Fleet')
+                models.append(model_name)
+
+                cfg_id = str(aircraft.get('configId') or aircraft.get('config_id') or aircraft.get('aircraft_config_id') or aircraft.get('seat_config_id') or '')
+                cfg_payload = config_by_id.get(cfg_id) if cfg_id else None
+                config_source = cfg_payload or _parse_json_dict(aircraft.get('seat_configuration') or aircraft.get('seatConfig'))
+                cabin_label = _derive_cabin_layout_label(config_source or {})
+
+                if cabin_label:
+                    cabin_labels.append(cabin_label)
+                    per_aircraft_display.append(f"{model_name} • {cabin_label}")
+                else:
+                    per_aircraft_display.append(model_name)
+
+            unique_models = list(dict.fromkeys(models))
+            unique_cabins = list(dict.fromkeys(cabin_labels))
+
+            if len(unique_models) == 1:
+                model_display = unique_models[0]
+            elif len(unique_models) > 1:
+                model_display = f"Mixed Fleet ({len(unique_models)} types)"
+            else:
+                model_display = str(type_rec.get('model') or route.get('aircraft_type') or 'Assigned Fleet')
+
+            aircraft_model = model_display
+
+            aircraft_display = model_display
+            if unique_cabins:
+                aircraft_display = f"{model_display} • {' | '.join(unique_cabins)}"
+
+            primary_cfg_id = str(primary_aircraft.get('configId') or primary_aircraft.get('config_id') or primary_aircraft.get('aircraft_config_id') or primary_aircraft.get('seat_config_id') or '')
+            primary_cfg = config_by_id.get(primary_cfg_id) if primary_cfg_id else {}
+            seat_configuration = _parse_json_dict((primary_cfg or {}).get('config') or primary_aircraft.get('seat_configuration') or primary_aircraft.get('seatConfig'))
+
+            enriched_route = dict(route)
+            enriched_route['aircraft_model'] = aircraft_model
+            enriched_route['assigned_aircraft_count'] = len(assigned_aircraft)
+            enriched_route['seat_configuration'] = seat_configuration
+            enriched_route['aircraft_display'] = aircraft_display
+            enriched_route['aircraft_displays'] = per_aircraft_display
+            enriched.append(enriched_route)
+
+        return enriched
     except Exception as e:
         raise HTTPException(status_code=502, detail=f'Failed to load routes: {e}')
 
@@ -2569,16 +6518,22 @@ def api_live_map_v2(world_id: Optional[str] = None):
                 continue
 
         route_aircraft_type = {}
+        route_aircraft_count: Dict[str, int] = {}
         for ac in fleet:
             rid = str(ac.get('route') or '')
             if not rid:
                 continue
+            route_aircraft_count[rid] = route_aircraft_count.get(rid, 0) + 1
             type_name = (
                 type_name_by_id.get(str(ac.get('type_id')))
                 or ac.get('model_name')
                 or 'Unknown'
             )
             route_aircraft_type.setdefault(rid, type_name)
+
+        world_for_econ = resolved_world
+        fuel_state = _get_fuel_state(world_for_econ or '', advance=False)
+        world_year = _get_world_year(world_for_econ or '') if world_for_econ else None
 
         airport_demand = _get_airport_demand_items(world_id=resolved_world)
         demand_by_pair = {}
@@ -2604,6 +6559,21 @@ def api_live_map_v2(world_id: Optional[str] = None):
             if route_demand in (None, '', 0, 0.0):
                 route_demand = demand_by_pair.get(pair_key, demand_by_pair.get(reverse_pair_key, 0))
 
+            econ = _compute_route_economics(
+                route,
+                world=world_for_econ,
+                fuel_price_per_liter=float(fuel_state.get('fuel_price_per_liter') or DEFAULT_FUEL_PRICE_PER_LITER),
+                world_year=world_year,
+                aircraft_state_store=None,
+                update_aircraft_state=False,
+            )
+            schedule_info = econ.get('schedule') or {}
+            capacity_per_day = float(schedule_info.get('capacity_per_day') or 0.0)
+            passengers = float(econ.get('total_passengers') or 0.0)
+            load_factor = (passengers / capacity_per_day * 100.0) if capacity_per_day > 0 else 0.0
+
+            price_info = _normalize_price_info(route.get('price_info'), fallback_price=float(route.get('price') or 0.0))
+
             result_routes.append({
                 'id': route.get('id'),
                 'world_id': route.get('world_id'),
@@ -2614,8 +6584,15 @@ def api_live_map_v2(world_id: Optional[str] = None):
                 'origin': origin,
                 'destination': destination,
                 'aircraft_type': route_aircraft_type.get(str(route.get('id'))) or route.get('aircraft_type') or 'Unknown',
+                'aircraft_count': int(route_aircraft_count.get(str(route.get('id')), 0)),
                 'status': route.get('status') or 'active',
                 'demand': float(route_demand or 0),
+                'traffic': int(route.get('traffic') or passengers or 0),
+                'passengers': int(passengers),
+                'load_factor': float(round(max(0.0, min(100.0, load_factor)), 2)),
+                'demand_coverage': float(econ.get('demand_coverage') or 0.0),
+                'price_info': price_info,
+                'price': float(route.get('price') or price_info.get('economy') or 0.0),
                 'profit': float(route.get('profit') or 0),
                 'last_day': float(route.get('last_day') or 0),
                 'last_month': float(route.get('last_month') or 0),
@@ -2641,15 +6618,19 @@ def api_live_map_v2(world_id: Optional[str] = None):
 @app.post('/api/v2/routes')
 def api_create_route_v2(payload: dict):
     try:
+        raw_price_info = payload.get('price_info') or payload.get('priceInfo')
+        price_info = _normalize_price_info(raw_price_info, fallback_price=float(payload.get('price') or payload.get('ticketPrice') or 0.0))
+        fallback_price = float(price_info.get('economy') or payload.get('price') or payload.get('ticketPrice') or 0.0)
         route_payload = {
             'world_id': _resolve_world_id(payload.get('world_id') or payload.get('world') or payload.get('serverId')),
             'airline_id': payload.get('airline_id') or payload.get('airlineId'),
             'origin': payload.get('origin') or payload.get('from'),
             'destination': payload.get('destination') or payload.get('to'),
             'flights_per_day': int(payload.get('flights_per_day') or payload.get('frequency') or 1),
-            'price': float(payload.get('price') or payload.get('ticketPrice') or 0),
+            'price': fallback_price,
+            'price_info': price_info,
             'seats': int(payload.get('seats') or 0),
-            'demand': float(payload.get('demand') or 0),
+            'traffic': float(payload.get('traffic') or payload.get('demand') or 0),
             'notes': payload.get('notes') or '',
         }
         if not route_payload.get('world_id'):
@@ -2666,44 +6647,175 @@ def api_create_route_v2(payload: dict):
         raise HTTPException(status_code=502, detail=f'Failed to create route: {e}')
 
 
+@app.put('/api/v2/routes/{route_id}')
+def api_update_route_v2(route_id: str, payload: dict):
+    try:
+        update_payload: Dict[str, Any] = {}
+
+        if payload.get('origin') is not None or payload.get('from') is not None:
+            update_payload['origin'] = payload.get('origin') or payload.get('from')
+        if payload.get('destination') is not None or payload.get('to') is not None:
+            update_payload['destination'] = payload.get('destination') or payload.get('to')
+        if payload.get('flights_per_day') is not None or payload.get('frequency') is not None:
+            update_payload['flights_per_day'] = float(payload.get('flights_per_day') or payload.get('frequency') or 0)
+        if payload.get('seats') is not None:
+            update_payload['seats'] = int(payload.get('seats') or 0)
+        if payload.get('traffic') is not None:
+            update_payload['traffic'] = float(payload.get('traffic') or 0)
+        if payload.get('notes') is not None:
+            update_payload['notes'] = payload.get('notes')
+
+        if payload.get('price_info') is not None or payload.get('priceInfo') is not None or payload.get('price') is not None:
+            normalized = _normalize_price_info(
+                payload.get('price_info') or payload.get('priceInfo'),
+                fallback_price=float(payload.get('price') or 0.0),
+            )
+            update_payload['price_info'] = normalized
+            update_payload['price'] = float(normalized.get('economy') or payload.get('price') or 0.0)
+
+        if not update_payload:
+            raise HTTPException(status_code=400, detail='No valid fields provided for update')
+
+        return pocketbase_client.update_record('routes', route_id, update_payload)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'Failed to update route: {e}')
+
+
 @app.get('/api/v2/fleet')
 def api_fleet_v2(airline_id: str, world_id: Optional[str] = None):
     try:
         flt = f'airline_id = "{airline_id}"'
+        resolved_world = None
         if world_id:
             resolved_world = _resolve_world_id(world_id) or world_id
             flt += f' && world_id = "{resolved_world}"'
+
+        if resolved_world:
+            try:
+                world_record = pocketbase_client.get_record('worlds', str(resolved_world))
+                if not isinstance(world_record, dict):
+                    world_record = _world_record_from_local(str(resolved_world))
+                _activate_due_deliveries(str(resolved_world), _world_date_from_record(world_record).isoformat())
+            except Exception:
+                pass
+
+        world_year = _get_world_year(resolved_world) if resolved_world else None
+        lifecycle_data = read_data()
+        aircraft_state_store = lifecycle_data.setdefault('aircraft_state', {})
         items = _get_items(pocketbase_client.get_records('aircraft_world', params={'perPage': 500, 'filter': flt}))
+        if not items:
+            items = _get_local_aircraft_world_items(airline_id=airline_id, world_id=resolved_world)
 
-        try:
-            data = read_data()
-            state_store = data.get('aircraft_state', {}) if isinstance(data, dict) else {}
-            for it in (items or []):
-                sid = state_store.get(str(it.get('id') or '')) if isinstance(state_store, dict) else None
-                if not isinstance(sid, dict):
-                    continue
-                it['condition_pct'] = float(sid.get('condition_pct') or 100.0)
-                if it.get('condition') is None:
-                    it['condition'] = round(it['condition_pct'], 3)
-                if it.get('age') is None and sid.get('age_years') is not None:
-                    it['age'] = round(float(sid.get('age_years') or 0.0), 6)
-                it['daily_cost'] = float(sid.get('daily_cost_base') or 0.0)
-                it['maintenance_daily_cost'] = float(sid.get('maintenance_daily_base') or 0.0)
-                it['lifespan_years'] = int(sid.get('lifespan_years') or 0)
-                it['acquired_year'] = int(sid.get('acquired_year') or 0)
-        except Exception:
-            pass
+        enriched: List[dict] = []
+        for aircraft in (items or []):
+            type_rec = {}
+            type_id = aircraft.get('type_id') or aircraft.get('modelId')
+            if type_id:
+                try:
+                    type_rec = pocketbase_client.get_record('aircraft_types', str(type_id)) or {}
+                except Exception:
+                    type_rec = _resolve_local_aircraft_type(str(type_id), model_name=str(aircraft.get('model_name') or '')) or {}
+            if not type_rec:
+                type_rec = _resolve_local_aircraft_type(str(type_id or ''), model_name=str(aircraft.get('model_name') or '')) or {}
 
-        return items
+            lifecycle = _compute_aircraft_lifecycle_metrics(
+                aircraft,
+                type_rec,
+                world_year=world_year or _get_world_year(None),
+                aircraft_state_store=aircraft_state_store,
+            )
+
+            record = dict(aircraft)
+            record['lifespan_condition_pct'] = float(lifecycle.get('condition_pct') or 0.0)
+            record['lifespan_years'] = float(lifecycle.get('lifespan_years') or 0.0)
+            record['age_years'] = float(lifecycle.get('age_years') or 0.0)
+            record['life_ratio'] = float(lifecycle.get('life_ratio') or 0.0)
+            record['years_overdue'] = float(lifecycle.get('years_overdue') or 0.0)
+            enriched.append(record)
+
+        return enriched
     except Exception as e:
         raise HTTPException(status_code=502, detail=f'Failed to load fleet: {e}')
+
+
+@app.get('/api/v2/aircraft/delivery-queue')
+def api_aircraft_delivery_queue_v2(airline_id: str, world_id: Optional[str] = None):
+    try:
+        if not airline_id:
+            raise HTTPException(status_code=400, detail='airline_id required')
+
+        flt = f'airline_id = "{airline_id}" && on_delivery = true'
+        resolved_world = None
+        world_date = datetime.datetime.utcnow().date()
+        if world_id:
+            resolved_world = _resolve_world_id(world_id) or world_id
+            flt += f' && world_id = "{resolved_world}"'
+            try:
+                world_record = pocketbase_client.get_record('worlds', str(resolved_world))
+                if not isinstance(world_record, dict):
+                    world_record = _world_record_from_local(str(resolved_world))
+                world_date = _world_date_from_record(world_record)
+                _activate_due_deliveries(str(resolved_world), world_date.isoformat())
+            except Exception:
+                pass
+
+        items = _get_items(pocketbase_client.get_records('aircraft_world', params={'perPage': 500, 'filter': flt}))
+        if not items:
+            items = _get_local_aircraft_world_items(airline_id=airline_id, world_id=resolved_world)
+        result: List[dict] = []
+
+        for aircraft in (items or []):
+            if not bool(aircraft.get('on_delivery')):
+                continue
+            delivery_date = str(aircraft.get('delivery_date') or '')[:10]
+            if not delivery_date:
+                continue
+            try:
+                eta = datetime.date.fromisoformat(delivery_date)
+            except Exception:
+                continue
+
+            type_rec = {}
+            type_id = aircraft.get('type_id') or aircraft.get('modelId')
+            if type_id:
+                try:
+                    type_rec = pocketbase_client.get_record('aircraft_types', str(type_id)) or {}
+                except Exception:
+                    type_rec = _resolve_local_aircraft_type(str(type_id), model_name=str(aircraft.get('model_name') or '')) or {}
+            if not type_rec:
+                type_rec = _resolve_local_aircraft_type(str(type_id or ''), model_name=str(aircraft.get('model_name') or '')) or {}
+
+            result.append({
+                'id': str(aircraft.get('id') or ''),
+                'registration': str(aircraft.get('registration') or ''),
+                'manufacturer': str(type_rec.get('manufacturer') or 'Unknown'),
+                'model': str(type_rec.get('model') or 'Unknown'),
+                'delivery_date': delivery_date,
+                'days_remaining': max(0, (eta - world_date).days),
+                'status': 'delivery',
+            })
+
+        result.sort(key=lambda item: str(item.get('delivery_date') or ''))
+        return {
+            'ok': True,
+            'queue': result,
+            'count': len(result),
+            'date': world_date.isoformat(),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'Failed to load delivery queue: {e}')
 
 
 @app.post('/api/v2/aircraft/purchase')
 def api_aircraft_purchase_v2(payload: dict):
     try:
         user_id = payload.get('user_id')
-        world_id = _resolve_world_id(payload.get('world_id') or payload.get('world') or payload.get('serverId'))
+        world_ref = payload.get('world_id') or payload.get('world') or payload.get('serverId')
+        world_id = _resolve_world_id(world_ref) or _resolve_world_id_local(world_ref) or (str(world_ref).strip() if world_ref else None)
         airline_id = payload.get('airline_id') or payload.get('airlineId')
         type_id = payload.get('type_id') or payload.get('modelId')
         if not airline_id and user_id:
@@ -2717,10 +6829,22 @@ def api_aircraft_purchase_v2(payload: dict):
             raise HTTPException(status_code=400, detail='type_id required')
 
         airline = pocketbase_client.get_record('airlines', airline_id)
+        if not isinstance(airline, dict):
+            airline = _resolve_local_airline(str(airline_id)) or {}
+
         ac_type = pocketbase_client.get_record('aircraft_types', type_id)
+        if not isinstance(ac_type, dict):
+            ac_type = _resolve_local_aircraft_type(str(type_id), model_name=str(payload.get('modelName') or payload.get('model_name') or '')) or {}
+        if not ac_type:
+            raise HTTPException(status_code=400, detail='Unknown aircraft type')
+        if not airline:
+            raise HTTPException(status_code=400, detail='airline not found')
 
         world_rec = pocketbase_client.get_record('worlds', world_id)
+        if not isinstance(world_rec, dict):
+            world_rec = _world_record_from_local(str(world_id))
         world_year = int((world_rec or {}).get('year') or 1950)
+        world_date = _world_date_from_record(world_rec)
         prod_start = ac_type.get('production_start_year')
         prod_end = ac_type.get('production_end_year')
         if prod_start not in (None, '') and world_year < int(prod_start):
@@ -2748,48 +6872,48 @@ def api_aircraft_purchase_v2(payload: dict):
                 },
                 airline,
             )
+
+        delivery_days = _safe_int(payload.get('delivery_days') or payload.get('deliveryDays') or 7)
+        if delivery_days < 1:
+            delivery_days = 1
+        if delivery_days > 45:
+            delivery_days = 45
+        delivery_date = (world_date + datetime.timedelta(days=delivery_days)).isoformat()
+
         aircraft_payload = {
             'world_id': world_id,
             'airline_id': airline_id,
             'type_id': type_id,
             'registration': registration,
-            'status': 'available',
-            'route': payload.get('route') or '',
+            'status': 'delivery',
+            'on_delivery': True,
+            'delivery_date': delivery_date,
+            'route': '',
             'condition': 100,
             'age': 0,
         }
-        created = pocketbase_client.create_record('aircraft_world', aircraft_payload)
-
+        created: dict
+        updated_airline: dict
         try:
-            purchase_world_year = int((world_rec or {}).get('year') or datetime.datetime.utcnow().year)
-            lifecycle_data = read_data()
-            state_store = lifecycle_data.setdefault('aircraft_state', {})
-            created_id = str(created.get('id') or '')
-            if created_id:
-                lifecycle_entry = _ensure_aircraft_state_entry(
-                    created_id,
-                    {
-                        'id': created_id,
-                        'price': price,
-                        'bought_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                        'manufacture_year': purchase_world_year,
-                        'condition': 100,
-                    },
-                    ac_type or {},
-                    purchase_world_year,
-                    state_store,
-                )
-                state_store[created_id] = lifecycle_entry
-                write_data(lifecycle_data)
+            created = pocketbase_client.create_record('aircraft_world', aircraft_payload)
+            updated_airline = pocketbase_client.update_record('airlines', airline_id, {'balance': balance - price})
         except Exception:
-            pass
-
-        updated_airline = pocketbase_client.update_record('airlines', airline_id, {'balance': balance - price})
+            local_id = f"local-aw-{int(time.time() * 1000)}-{random.randint(100, 999)}"
+            created = {
+                'id': local_id,
+                **aircraft_payload,
+                'created': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+            }
+            _persist_local_aircraft_world_item(created)
+            updated_airline = _update_local_airline_balance(str(airline_id), balance - price)
         delivery_notification = {
             'id': f"delivery-{created.get('id')}",
-            'type': 'delivery',
-            'title': 'Aircraft Delivered',
-            'message': f"{ac_type.get('manufacturer') or ''} {ac_type.get('model') or ''} ({registration}) has been delivered to your fleet",
+            'type': 'delivery_pending',
+            'title': 'Aircraft On Delivery',
+            'message': (
+                f"{ac_type.get('manufacturer') or ''} {ac_type.get('model') or ''} ({registration}) "
+                f"arrives on {delivery_date}"
+            ).strip(),
             'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
             'read': False,
             'user_id': user_id,
@@ -2801,7 +6925,17 @@ def api_aircraft_purchase_v2(payload: dict):
         except Exception:
             pass
 
-        return {'aircraft': created, 'airline': updated_airline, 'price': price, 'notification': delivery_notification}
+        return {
+            'aircraft': created,
+            'airline': updated_airline,
+            'price': price,
+            'notification': delivery_notification,
+            'delivery': {
+                'on_delivery': True,
+                'delivery_date': delivery_date,
+                'delivery_days': delivery_days,
+            },
+        }
     except HTTPException:
         raise
     except Exception as e:
@@ -2828,6 +6962,13 @@ def api_update_route_slots_info_v2(route_id: str, payload: dict):
             update_payload['flights_per_day'] = payload.get('flights_per_day')
         if payload.get('notes') is not None:
             update_payload['notes'] = payload.get('notes')
+        if payload.get('price_info') is not None or payload.get('priceInfo') is not None:
+            update_payload['price_info'] = _normalize_price_info(
+                payload.get('price_info') or payload.get('priceInfo'),
+                fallback_price=float(payload.get('price') or 0.0),
+            )
+        if payload.get('traffic') is not None:
+            update_payload['traffic'] = float(payload.get('traffic') or 0.0)
 
         updated = pocketbase_client.update_record('routes', route_id, update_payload)
         return updated
@@ -2954,6 +7095,31 @@ def auth_login(payload: GameLoginPayload):
         raise HTTPException(status_code=401, detail='Invalid credentials')
 
 
+@app.post('/api/auth/session')
+def auth_session(payload: AuthSessionPayload):
+    token = str(payload.token or '').strip()
+    if not token:
+        raise HTTPException(status_code=400, detail='token required')
+
+    pb_url = pocketbase_client.POCKETBASE_URL
+    headers = {'Authorization': f'Bearer {token}'}
+    try:
+        refresh = requests.post(f"{pb_url}/api/collections/fm_users/auth-refresh", headers=headers, timeout=5)
+        if refresh.ok:
+            return refresh.json()
+    except Exception:
+        pass
+
+    try:
+        legacy_refresh = requests.post(f"{pb_url}/api/collections/users/auth-refresh", headers=headers, timeout=5)
+        if legacy_refresh.ok:
+            return legacy_refresh.json()
+    except Exception:
+        pass
+
+    raise HTTPException(status_code=401, detail='Invalid or expired session token')
+
+
 @app.get('/api/check')
 def availability_check(type: Optional[str] = None, check_type: Optional[str] = None, value: str = ''):
     """Strict availability check against PocketBase collections used by the game.
@@ -2998,30 +7164,32 @@ def availability_check(type: Optional[str] = None, check_type: Optional[str] = N
 
 @app.get('/api/users')
 def get_user(email: str):
-    data = read_data()
-    users = data.get('users', [])
-    for u in users:
-        if u.get('email', '').lower() == email.lower():
-            return u
-    raise HTTPException(status_code=404, detail='User not found')
+    try:
+        items = _get_items(pocketbase_client.get_records('fm_users', params={'perPage': 1, 'filter': f'email = "{email}"'}))
+        if not items:
+            raise HTTPException(status_code=404, detail='User not found')
+        return items[0]
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'PocketBase user lookup failed: {e}')
 
 
 @app.post('/api/users')
 def create_user(user: UserModel):
-    data = read_data()
-    users = data.setdefault('users', [])
-    existing = next((u for u in users if u.get('email','').lower() == user.email.lower()), None)
-    if existing:
-        raise HTTPException(status_code=400, detail='User already exists')
-    new_user = {
-        'email': user.email,
-        'password': user.password,
-        'nickname': user.nickname,
-        'registeredDate': user.registeredDate or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-    }
-    users.append(new_user)
-    write_data(data)
-    return new_user
+    try:
+        existing = _get_items(pocketbase_client.get_records('fm_users', params={'perPage': 1, 'filter': f'email = "{user.email}"'}))
+        if existing:
+            raise HTTPException(status_code=400, detail='User already exists')
+        created = pocketbase_client.create_user(user.email, user.password, {
+            'username': user.nickname,
+            'emailVisibility': True,
+        })
+        return created
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'PocketBase user create failed: {e}')
 
 
 @app.get('/api/airlines')
@@ -3221,8 +7389,1430 @@ def update_airline(airline_id: str, payload: dict):
         raise HTTPException(status_code=502, detail=f'Airline update failed: {e}')
 
 
+def _normalize_relation_ids(value: Any) -> List[str]:
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    if isinstance(value, str):
+        if not value.strip():
+            return []
+        return [part.strip() for part in value.split(',') if part.strip()]
+    return []
+
+
+def _gateway_current_user_id(request: Request, fallback_user_id: Optional[str] = None) -> str:
+    token = _extract_bearer_token(request)
+    if token:
+        user_record = _resolve_user_record_from_token(token)
+        resolved = str(user_record.get('id') or '').strip()
+        if resolved:
+            return resolved
+    return str(fallback_user_id or '').strip()
+
+
+def _safe_tag_from_name(name: str) -> str:
+    letters = [c for c in str(name or '').upper() if c.isalnum()]
+    if not letters:
+        return 'AL'
+    return ''.join(letters[:3])
+
+
+def _set_user_alliance_relation(user_id: str, alliance_id: Optional[str]) -> None:
+    uid = str(user_id or '').strip()
+    if not uid:
+        return
+    payload = {'alliance': str(alliance_id).strip()} if str(alliance_id or '').strip() else {'alliance': None}
+    try:
+        pocketbase_client.update_record('fm_users', uid, payload)
+    except Exception:
+        pass
+
+
+def _set_many_users_alliance_relation(user_ids: List[str], alliance_id: Optional[str]) -> None:
+    for uid in list(dict.fromkeys([str(item or '').strip() for item in (user_ids or []) if str(item or '').strip()])):
+        _set_user_alliance_relation(uid, alliance_id)
+
+
+def _alliance_log_file_path(alliance_id: str, rotated: bool = False) -> str:
+    safe_id = re.sub(r'[^a-zA-Z0-9_-]', '_', str(alliance_id or '').strip()) or 'unknown'
+    filename = f'{safe_id}.jsonl'
+    if rotated:
+        filename = f'{safe_id}.1.jsonl'
+    return os.path.join(ALLIANCE_LOGS_DIR, filename)
+
+
+def _rotate_alliance_log_if_needed(alliance_id: str) -> None:
+    log_path = _alliance_log_file_path(alliance_id)
+    if not os.path.exists(log_path):
+        return
+    try:
+        if os.path.getsize(log_path) < ALLIANCE_LOG_MAX_BYTES:
+            return
+    except Exception:
+        return
+
+    rotated_path = _alliance_log_file_path(alliance_id, rotated=True)
+    try:
+        if os.path.exists(rotated_path):
+            os.remove(rotated_path)
+    except Exception:
+        pass
+
+    try:
+        os.replace(log_path, rotated_path)
+    except Exception:
+        pass
+
+
+def _append_alliance_log(
+    alliance_id: str,
+    event: str,
+    actor_user_id: Optional[str] = None,
+    payload: Optional[Dict[str, Any]] = None,
+    world: Optional[str] = None,
+) -> Dict[str, Any]:
+    ts = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+    entry = {
+        'id': f'{int(time.time() * 1000)}-{random.randint(1000, 9999)}',
+        'ts': ts,
+        'alliance_id': str(alliance_id),
+        'event': str(event or 'unknown').strip() or 'unknown',
+        'actor_user_id': str(actor_user_id or '').strip() or None,
+        'world': str(world or '').strip() or None,
+        'payload': payload if isinstance(payload, dict) else {},
+    }
+
+    os.makedirs(ALLIANCE_LOGS_DIR, exist_ok=True)
+    line = json.dumps(entry, ensure_ascii=False) + '\n'
+    with _alliance_logs_lock:
+        _rotate_alliance_log_if_needed(alliance_id)
+        with open(_alliance_log_file_path(alliance_id), 'a', encoding='utf-8') as f:
+            f.write(line)
+    return entry
+
+
+def _list_alliance_logs(
+    alliance_id: str,
+    *,
+    limit: int = 50,
+    before: Optional[str] = None,
+    event: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    bounded_limit = max(1, min(int(limit or 50), ALLIANCE_LOG_MAX_LIMIT))
+    event_filter = str(event or '').strip().lower()
+    before_dt: Optional[datetime.datetime] = None
+    if before:
+        try:
+            before_dt = parser.isoparse(str(before))
+            if before_dt.tzinfo is not None:
+                before_dt = before_dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        except Exception:
+            before_dt = None
+
+    entries: List[Dict[str, Any]] = []
+    for file_path in (_alliance_log_file_path(alliance_id, rotated=True), _alliance_log_file_path(alliance_id)):
+        if not os.path.exists(file_path):
+            continue
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                for raw_line in f:
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    try:
+                        item = json.loads(line)
+                    except Exception:
+                        continue
+                    if not isinstance(item, dict):
+                        continue
+                    if event_filter and str(item.get('event') or '').strip().lower() != event_filter:
+                        continue
+                    item_ts = item.get('ts')
+                    if before_dt and item_ts:
+                        try:
+                            current_dt = parser.isoparse(str(item_ts))
+                            if current_dt.tzinfo is not None:
+                                current_dt = current_dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+                            if current_dt >= before_dt:
+                                continue
+                        except Exception:
+                            pass
+                    entries.append(item)
+        except Exception:
+            continue
+
+    entries.sort(key=lambda item: (str(item.get('ts') or ''), str(item.get('id') or '')), reverse=True)
+    return entries[:bounded_limit]
+
+
+def _default_discord_bot_invite_url() -> str:
+    client_id = str(os.getenv('DISCORD_BOT_CLIENT_ID') or '').strip()
+    if client_id:
+        return f'https://discord.com/api/oauth2/authorize?client_id={quote(client_id)}&permissions=268437504&scope=bot%20applications.commands'
+    return 'https://discord.com/api/oauth2/authorize?client_id=FM_BOT_ID&permissions=268437504&scope=bot%20applications.commands'
+
+
+def _alliance_settings_defaults() -> Dict[str, Any]:
+    return {
+        'discord_config': {
+            'connected': False,
+            'serverId': '',
+            'serverName': '',
+            'botInviteUrl': _default_discord_bot_invite_url(),
+            'channels': {
+                'leaderboard': None,
+                'roster': None,
+                'announcements': None,
+                'logs': None,
+            },
+            'roles': {
+                'leader': None,
+                'officer': None,
+                'member': None,
+            },
+            'autoCreate': False,
+        },
+        'notification_prefs': {
+            'codeshareEnabled': True,
+            'memberJoined': True,
+            'memberLeft': True,
+            'leadershipTransfer': True,
+            'facilityBuilt': False,
+            'fuelLow': True,
+            'allianceAnnouncement': True,
+        },
+        'logo_url': None,
+    }
+
+
+def _read_alliance_settings_entry(alliance_id: str) -> Dict[str, Any]:
+    stored = _read_alliance_settings_content() or {}
+    by_alliance = stored.get('alliances') if isinstance(stored.get('alliances'), dict) else {}
+    entry = by_alliance.get(str(alliance_id)) if isinstance(by_alliance.get(str(alliance_id)), dict) else {}
+
+    defaults = _alliance_settings_defaults()
+    discord_defaults = defaults['discord_config']
+    notif_defaults = defaults['notification_prefs']
+
+    discord_cfg = entry.get('discord_config') if isinstance(entry.get('discord_config'), dict) else {}
+    channels_raw = discord_cfg.get('channels') if isinstance(discord_cfg.get('channels'), dict) else {}
+    roles_raw = discord_cfg.get('roles') if isinstance(discord_cfg.get('roles'), dict) else {}
+
+    channels = {
+        'leaderboard': channels_raw.get('leaderboard'),
+        'roster': channels_raw.get('roster'),
+        'announcements': channels_raw.get('announcements'),
+        'logs': channels_raw.get('logs'),
+    }
+    roles = {
+        'leader': roles_raw.get('leader'),
+        'officer': roles_raw.get('officer'),
+        'member': roles_raw.get('member'),
+    }
+
+    merged_discord = {
+        **discord_defaults,
+        **{k: v for k, v in discord_cfg.items() if k not in ('channels', 'roles')},
+        'channels': channels,
+        'roles': roles,
+    }
+    if not str(merged_discord.get('botInviteUrl') or '').strip():
+        merged_discord['botInviteUrl'] = _default_discord_bot_invite_url()
+
+    notif_cfg = entry.get('notification_prefs') if isinstance(entry.get('notification_prefs'), dict) else {}
+    merged_notifs = {**notif_defaults, **notif_cfg}
+
+    return {
+        'discord_config': merged_discord,
+        'notification_prefs': merged_notifs,
+        'logo_url': entry.get('logo_url') if entry.get('logo_url') else None,
+        'updated_at': entry.get('updated_at'),
+    }
+
+
+def _write_alliance_settings_entry(alliance_id: str, entry: Dict[str, Any]) -> Dict[str, Any]:
+    existing_normalized = _read_alliance_settings_entry(alliance_id)
+    normalized = {
+        'discord_config': existing_normalized.get('discord_config') or _alliance_settings_defaults().get('discord_config'),
+        'notification_prefs': existing_normalized.get('notification_prefs') or _alliance_settings_defaults().get('notification_prefs'),
+        'logo_url': existing_normalized.get('logo_url'),
+        'updated_at': existing_normalized.get('updated_at'),
+    }
+
+    if isinstance(entry.get('discord_config'), dict):
+        incoming = entry.get('discord_config')
+        channels_raw = incoming.get('channels') if isinstance(incoming.get('channels'), dict) else {}
+        roles_raw = incoming.get('roles') if isinstance(incoming.get('roles'), dict) else {}
+        normalized['discord_config'].update({k: v for k, v in incoming.items() if k not in ('channels', 'roles')})
+        normalized['discord_config']['channels'] = {
+            'leaderboard': channels_raw.get('leaderboard'),
+            'roster': channels_raw.get('roster'),
+            'announcements': channels_raw.get('announcements'),
+            'logs': channels_raw.get('logs'),
+        }
+        normalized['discord_config']['roles'] = {
+            'leader': roles_raw.get('leader'),
+            'officer': roles_raw.get('officer'),
+            'member': roles_raw.get('member'),
+        }
+
+    if isinstance(entry.get('notification_prefs'), dict):
+        normalized['notification_prefs'] = {
+            **normalized.get('notification_prefs', {}),
+            **entry.get('notification_prefs'),
+        }
+
+    if 'logo_url' in entry:
+        normalized['logo_url'] = str(entry.get('logo_url') or '').strip() or None
+
+    normalized['updated_at'] = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    stored = _read_alliance_settings_content() or {}
+    by_alliance = stored.get('alliances') if isinstance(stored.get('alliances'), dict) else {}
+    by_alliance[str(alliance_id)] = normalized
+    stored['alliances'] = by_alliance
+    stored['updatedAt'] = normalized['updated_at']
+    _write_alliance_settings_content(stored)
+    return normalized
+
+
+def _alliance_client_state_defaults() -> Dict[str, Any]:
+    return {
+        'notifications': [],
+        'member_overrides': {},
+    }
+
+
+def _sanitize_json_clone(value: Any) -> Any:
+    try:
+        return json.loads(json.dumps(value, ensure_ascii=False))
+    except Exception:
+        return None
+
+
+def _sanitize_alliance_notifications(value: Any) -> List[Dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    normalized: List[Dict[str, Any]] = []
+    for item in value[:500]:
+        if not isinstance(item, dict):
+            continue
+        cloned = _sanitize_json_clone(item)
+        if isinstance(cloned, dict):
+            normalized.append(cloned)
+    return normalized
+
+
+def _sanitize_member_overrides(value: Any) -> Dict[str, List[Dict[str, Any]]]:
+    if not isinstance(value, dict):
+        return {}
+    normalized: Dict[str, List[Dict[str, Any]]] = {}
+    for raw_alliance_id, raw_members in value.items():
+        alliance_id = str(raw_alliance_id or '').strip()
+        if not alliance_id:
+            continue
+        if not isinstance(raw_members, list):
+            continue
+        members: List[Dict[str, Any]] = []
+        for member in raw_members[:500]:
+            if not isinstance(member, dict):
+                continue
+            cloned = _sanitize_json_clone(member)
+            if isinstance(cloned, dict):
+                members.append(cloned)
+        normalized[alliance_id] = members
+    return normalized
+
+
+def _read_alliance_client_state_entry(user_id: str) -> Dict[str, Any]:
+    defaults = _alliance_client_state_defaults()
+    uid = str(user_id or '').strip()
+    if not uid:
+        return {
+            **defaults,
+            'updated_at': None,
+        }
+
+    stored = _read_alliance_client_state_content() or {}
+    by_user = stored.get('users') if isinstance(stored.get('users'), dict) else {}
+    entry = by_user.get(uid) if isinstance(by_user.get(uid), dict) else {}
+
+    notifications = _sanitize_alliance_notifications(entry.get('notifications'))
+    member_overrides = _sanitize_member_overrides(entry.get('member_overrides'))
+
+    return {
+        'notifications': notifications,
+        'member_overrides': member_overrides,
+        'updated_at': entry.get('updated_at'),
+    }
+
+
+def _write_alliance_client_state_entry(user_id: str, entry: Dict[str, Any]) -> Dict[str, Any]:
+    uid = str(user_id or '').strip()
+    if not uid:
+        raise HTTPException(status_code=400, detail='user_id required')
+
+    current = _read_alliance_client_state_entry(uid)
+    normalized = {
+        'notifications': current.get('notifications') if isinstance(current.get('notifications'), list) else [],
+        'member_overrides': current.get('member_overrides') if isinstance(current.get('member_overrides'), dict) else {},
+        'updated_at': current.get('updated_at'),
+    }
+
+    if 'notifications' in entry:
+        normalized['notifications'] = _sanitize_alliance_notifications(entry.get('notifications'))
+
+    if 'member_overrides' in entry:
+        normalized['member_overrides'] = _sanitize_member_overrides(entry.get('member_overrides'))
+
+    normalized['updated_at'] = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    stored = _read_alliance_client_state_content() or {}
+    by_user = stored.get('users') if isinstance(stored.get('users'), dict) else {}
+    by_user[uid] = normalized
+    stored['users'] = by_user
+    stored['updatedAt'] = normalized['updated_at']
+    _write_alliance_client_state_content(stored)
+    return normalized
+
+
+def _discord_bot_token_from_config() -> str:
+    token = str(os.getenv('DISCORD_BOT_TOKEN') or '').strip()
+    if token:
+        return token
+    try:
+        stored = _read_admin_discord_content() or {}
+        bot_info = stored.get('botInfo') if isinstance(stored.get('botInfo'), dict) else {}
+        for key in ('token', 'botToken', 'discordToken'):
+            value = str(bot_info.get(key) or '').strip()
+            if value:
+                return value
+    except Exception:
+        pass
+    return ''
+
+
+def _discord_api_get(path: str, token: str) -> Optional[Any]:
+    if not token:
+        return None
+    try:
+        response = requests.get(
+            f'https://discord.com/api/v10{path}',
+            headers={'Authorization': f'Bot {token}'},
+            timeout=7,
+        )
+        if response.status_code >= 400:
+            return None
+        return response.json()
+    except Exception:
+        return None
+
+
+def _discord_list_guilds(token: str) -> List[Dict[str, Any]]:
+    payload = _discord_api_get('/users/@me/guilds?limit=100', token)
+    if not isinstance(payload, list):
+        return []
+    guilds: List[Dict[str, Any]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        gid = str(item.get('id') or '').strip()
+        gname = str(item.get('name') or '').strip()
+        if not gid or not gname:
+            continue
+        guilds.append({'id': gid, 'name': gname})
+    return guilds
+
+
+def _discord_list_channels(token: str, guild_id: str) -> List[Dict[str, Any]]:
+    payload = _discord_api_get(f'/guilds/{quote(str(guild_id))}/channels', token)
+    if not isinstance(payload, list):
+        return []
+
+    channel_type_map = {
+        0: 'text',
+        2: 'voice',
+        4: 'category',
+        5: 'announcement',
+        13: 'stage',
+        15: 'forum',
+    }
+    channels: List[Dict[str, Any]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        cid = str(item.get('id') or '').strip()
+        cname = str(item.get('name') or '').strip()
+        ctype = channel_type_map.get(int(item.get('type') or 0), 'other')
+        if not cid or not cname:
+            continue
+        channels.append({'id': cid, 'name': cname, 'type': ctype})
+    channels.sort(key=lambda c: (0 if c.get('type') in ('text', 'announcement') else 1, str(c.get('name') or '').lower()))
+    return channels
+
+
+def _discord_list_roles(token: str, guild_id: str) -> List[Dict[str, Any]]:
+    payload = _discord_api_get(f'/guilds/{quote(str(guild_id))}/roles', token)
+    if not isinstance(payload, list):
+        return []
+    roles: List[Dict[str, Any]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get('id') or '').strip()
+        rname = str(item.get('name') or '').strip()
+        if not rid or not rname:
+            continue
+        color_int = int(item.get('color') or 0)
+        color_hex = f'#{color_int:06x}' if color_int > 0 else '#6B7280'
+        roles.append({'id': rid, 'name': rname, 'color': color_hex})
+    roles.sort(key=lambda r: str(r.get('name') or '').lower())
+    return roles
+
+
+def _build_alliance_member_details(member_ids: List[str], owner_id: str, staff_ids: List[str], world_id: Optional[str]) -> List[dict]:
+    users_by_id: Dict[str, dict] = {}
+    airlines_by_user: Dict[str, dict] = {}
+
+    unique_ids = list(dict.fromkeys([mid for mid in member_ids if mid]))
+    if unique_ids:
+        try:
+            users = _get_items(pocketbase_client.get_records('fm_users', params={'perPage': 5000}))
+            users_by_id = {str(u.get('id') or ''): u for u in (users or []) if str(u.get('id') or '') in unique_ids}
+        except Exception:
+            users_by_id = {}
+
+    try:
+        airline_filter = f'world = "{world_id}"' if world_id else None
+        params = {'perPage': 5000}
+        if airline_filter:
+            params['filter'] = airline_filter
+        airlines = _get_items(pocketbase_client.get_records('airlines', params=params))
+        for airline in (airlines or []):
+            uid = str(airline.get('user') or '').strip()
+            if uid and uid not in airlines_by_user:
+                airlines_by_user[uid] = airline
+    except Exception:
+        airlines_by_user = {}
+
+    details: List[dict] = []
+    for member_id in unique_ids:
+        user = users_by_id.get(member_id) or {}
+        airline = airlines_by_user.get(member_id) or _resolve_user_airline(member_id, world_id)
+        username = str(user.get('username') or user.get('nickname') or user.get('email') or f'user-{member_id[:6]}').strip()
+
+        role = 'member'
+        if member_id == owner_id:
+            role = 'leader'
+        elif member_id in staff_ids:
+            role = 'officer'
+
+        details.append({
+            'user_id': member_id,
+            'email': str(user.get('email') or '').strip().lower(),
+            'username': username,
+            'airline_iata': str((airline or {}).get('iata_code') or _safe_tag_from_name(username)[:2]).upper(),
+            'airline_name': str((airline or {}).get('name') or username),
+            'airline_logo': (airline or {}).get('logo_url') or None,
+            'hub': str((airline or {}).get('headquarters') or '') or None,
+            'joined_date': str((user or {}).get('created') or datetime.datetime.utcnow().strftime('%Y-%m-%d'))[:10],
+            'role': role,
+        })
+
+    return details
+
+
+@app.get('/api/alliances')
+def list_alliances(world_id: Optional[str] = None):
+    try:
+        resolved_world_id = _resolve_world_id(world_id) if world_id else None
+        params: Dict[str, Any] = {'perPage': 500, 'sort': '-created'}
+        if resolved_world_id:
+            params['filter'] = f'world = "{resolved_world_id}"'
+
+        records = _get_items(pocketbase_client.get_records('alliances', params=params))
+        result: List[dict] = []
+
+        for rec in (records or []):
+            owner_id = str(rec.get('user') or '').strip()
+            members = _normalize_relation_ids(rec.get('members'))
+            staff = _normalize_relation_ids(rec.get('staff'))
+            if owner_id and owner_id not in members:
+                members.insert(0, owner_id)
+            if owner_id and owner_id not in staff:
+                staff.insert(0, owner_id)
+
+            world_value = str(rec.get('world') or '').strip() or (resolved_world_id or '')
+            member_details = _build_alliance_member_details(members, owner_id, staff, world_value or None)
+
+            result.append({
+                'id': rec.get('id'),
+                'user': owner_id,
+                'world': world_value,
+                'alliance_name': rec.get('alliance_name') or 'Alliance',
+                'tag': str(rec.get('tag') or _safe_tag_from_name(str(rec.get('alliance_name') or 'Alliance'))[:5]).strip().upper(),
+                'alliance_desc': rec.get('alliance_desc') or '',
+                'members': members,
+                'staff': staff,
+                'logo_url': rec.get('logo_url') or _read_alliance_settings_entry(str(rec.get('id') or '')).get('logo_url'),
+                'founded_at': rec.get('founded_at'),
+                'created': rec.get('created'),
+                'updated': rec.get('updated'),
+                'members_details': member_details,
+            })
+
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'Alliances list failed: {e}')
+
+
+@app.post('/api/alliances')
+def create_alliance_record(payload: Dict[str, Any], request: Request):
+    try:
+        creator_id = _gateway_current_user_id(request, payload.get('user_id'))
+        if not creator_id:
+            raise HTTPException(status_code=401, detail='Authentication required')
+
+        alliance_name = str(payload.get('alliance_name') or '').strip()
+        alliance_desc = str(payload.get('alliance_desc') or '').strip()
+        raw_tag = str(payload.get('tag') or '').strip().upper()
+        normalized_tag = ''.join(ch for ch in raw_tag if ch.isalnum())
+        alliance_tag = (normalized_tag[:5] or _safe_tag_from_name(alliance_name)[:5]).upper()
+        if raw_tag and len(normalized_tag) < 2:
+            raise HTTPException(status_code=400, detail='tag must be 2-5 alphanumeric characters')
+        if len(alliance_name) < 3:
+            raise HTTPException(status_code=400, detail='alliance_name must be at least 3 characters')
+
+        world_ref = payload.get('world_id') or payload.get('world')
+        resolved_world_id = _resolve_world_id(world_ref) if world_ref else None
+        if not resolved_world_id:
+            airline = _resolve_user_airline(creator_id)
+            resolved_world_id = str((airline or {}).get('world') or '').strip() or None
+        if not resolved_world_id:
+            raise HTTPException(status_code=400, detail='world_id is required')
+
+        created = pocketbase_client.create_record('alliances', {
+            'user': creator_id,
+            'alliance_name': alliance_name,
+            'tag': alliance_tag,
+            'alliance_desc': alliance_desc,
+            'world': resolved_world_id,
+            'members': [creator_id],
+            'staff': [creator_id],
+            'founded_at': str(payload.get('founded_at') or datetime.datetime.utcnow().strftime('%Y-%m-%d')),
+        })
+
+        _set_user_alliance_relation(creator_id, str(created.get('id') or '').strip() or None)
+
+        members = _normalize_relation_ids(created.get('members')) or [creator_id]
+        staff = _normalize_relation_ids(created.get('staff')) or [creator_id]
+        member_details = _build_alliance_member_details(members, creator_id, staff, resolved_world_id)
+
+        try:
+            _append_alliance_log(
+                alliance_id=str(created.get('id') or ''),
+                event='alliance_created',
+                actor_user_id=creator_id,
+                world=resolved_world_id,
+                payload={
+                    'alliance_name': created.get('alliance_name') or alliance_name,
+                    'tag': str(created.get('tag') or alliance_tag).strip().upper(),
+                },
+            )
+        except Exception:
+            pass
+
+        return {
+            'id': created.get('id'),
+            'user': creator_id,
+            'world': resolved_world_id,
+            'alliance_name': created.get('alliance_name') or alliance_name,
+            'tag': str(created.get('tag') or alliance_tag).strip().upper(),
+            'alliance_desc': created.get('alliance_desc') or alliance_desc,
+            'members': members,
+            'staff': staff,
+            'logo_url': created.get('logo_url') or _read_alliance_settings_entry(str(created.get('id') or '')).get('logo_url'),
+            'founded_at': created.get('founded_at'),
+            'created': created.get('created'),
+            'updated': created.get('updated'),
+            'members_details': member_details,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'Alliance create failed: {e}')
+
+
+@app.patch('/api/alliances/{alliance_id}')
+def update_alliance_record(alliance_id: str, payload: Dict[str, Any], request: Request):
+    try:
+        current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+        if not current_user_id:
+            raise HTTPException(status_code=401, detail='Authentication required')
+
+        existing = pocketbase_client.get_record('alliances', alliance_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail='Alliance not found')
+
+        owner_id = str(existing.get('user') or '').strip()
+        existing_staff = _normalize_relation_ids(existing.get('staff'))
+        if current_user_id != owner_id and current_user_id not in existing_staff:
+            raise HTTPException(status_code=403, detail='Insufficient permissions')
+
+        patch: Dict[str, Any] = {}
+        if 'alliance_name' in payload:
+            name = str(payload.get('alliance_name') or '').strip()
+            if len(name) < 3:
+                raise HTTPException(status_code=400, detail='alliance_name must be at least 3 characters')
+            patch['alliance_name'] = name
+
+        if 'alliance_desc' in payload:
+            patch['alliance_desc'] = str(payload.get('alliance_desc') or '').strip()
+
+        if 'tag' in payload:
+            raw_tag = str(payload.get('tag') or '').strip().upper()
+            normalized_tag = ''.join(ch for ch in raw_tag if ch.isalnum())
+            if raw_tag and len(normalized_tag) < 2:
+                raise HTTPException(status_code=400, detail='tag must be 2-5 alphanumeric characters')
+            patch['tag'] = normalized_tag[:5]
+
+        if 'founded_at' in payload and payload.get('founded_at'):
+            patch['founded_at'] = str(payload.get('founded_at'))
+
+        if 'members' in payload:
+            members = _normalize_relation_ids(payload.get('members'))
+            if owner_id and owner_id not in members:
+                members.insert(0, owner_id)
+            patch['members'] = list(dict.fromkeys(members))
+
+        if 'staff' in payload:
+            staff = _normalize_relation_ids(payload.get('staff'))
+            members_for_guard = _normalize_relation_ids(patch.get('members')) if patch.get('members') else _normalize_relation_ids(existing.get('members'))
+            if owner_id and owner_id not in members_for_guard:
+                members_for_guard.insert(0, owner_id)
+            staff = [sid for sid in staff if sid in members_for_guard]
+            if owner_id and owner_id not in staff:
+                staff.insert(0, owner_id)
+            patch['staff'] = list(dict.fromkeys(staff))
+
+        if not patch:
+            patch = {}
+
+        updated = pocketbase_client.update_record('alliances', alliance_id, patch)
+        owner_updated = str(updated.get('user') or owner_id).strip()
+        members_updated = _normalize_relation_ids(updated.get('members'))
+        staff_updated = _normalize_relation_ids(updated.get('staff'))
+        world_updated = str(updated.get('world') or existing.get('world') or '').strip()
+        member_details = _build_alliance_member_details(members_updated, owner_updated, staff_updated, world_updated or None)
+
+        try:
+            _append_alliance_log(
+                alliance_id=alliance_id,
+                event='alliance_updated',
+                actor_user_id=current_user_id,
+                world=world_updated,
+                payload={
+                    'changed_fields': list(patch.keys()),
+                    'alliance_name': updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance',
+                    'tag': str(updated.get('tag') or existing.get('tag') or '').strip().upper() or None,
+                },
+            )
+        except Exception:
+            pass
+
+        return {
+            'id': updated.get('id'),
+            'user': owner_updated,
+            'world': world_updated,
+            'alliance_name': updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance',
+            'tag': str(updated.get('tag') or existing.get('tag') or _safe_tag_from_name(str(updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance'))[:5]).strip().upper(),
+            'alliance_desc': updated.get('alliance_desc') or existing.get('alliance_desc') or '',
+            'members': members_updated,
+            'staff': staff_updated,
+            'logo_url': updated.get('logo_url') or _read_alliance_settings_entry(str(updated.get('id') or alliance_id)).get('logo_url'),
+            'founded_at': updated.get('founded_at') or existing.get('founded_at'),
+            'created': updated.get('created') or existing.get('created'),
+            'updated': updated.get('updated') or existing.get('updated'),
+            'members_details': member_details,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'Alliance update failed: {e}')
+
+
+@app.delete('/api/alliances/{alliance_id}')
+def delete_alliance_record(alliance_id: str, request: Request, user_id: Optional[str] = None):
+    try:
+        current_user_id = _gateway_current_user_id(request, user_id)
+        if not current_user_id:
+            raise HTTPException(status_code=401, detail='Authentication required')
+
+        existing = pocketbase_client.get_record('alliances', alliance_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail='Alliance not found')
+
+        owner_id = str(existing.get('user') or '').strip()
+        if current_user_id != owner_id:
+            raise HTTPException(status_code=403, detail='Only leader can disband alliance')
+
+        members_to_clear = _normalize_relation_ids(existing.get('members'))
+        staff_to_clear = _normalize_relation_ids(existing.get('staff'))
+        related_users = list(dict.fromkeys([owner_id, *members_to_clear, *staff_to_clear]))
+
+        world_value = str(existing.get('world') or '').strip() or None
+        pocketbase_client.delete_record('alliances', alliance_id)
+        _set_many_users_alliance_relation(related_users, None)
+        try:
+            _append_alliance_log(
+                alliance_id=alliance_id,
+                event='alliance_disbanded',
+                actor_user_id=current_user_id,
+                world=world_value,
+                payload={
+                    'alliance_name': existing.get('alliance_name') or 'Alliance',
+                    'tag': str(existing.get('tag') or '').strip().upper() or None,
+                },
+            )
+        except Exception:
+            pass
+        return {'ok': True, 'alliance_id': alliance_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'Alliance delete failed: {e}')
+
+
+def _resolve_fm_user_from_ref(user_ref: Optional[str] = None, email: Optional[str] = None) -> Optional[dict]:
+    candidate_id = str(user_ref or '').strip()
+    if candidate_id:
+        try:
+            rec = pocketbase_client.get_record('fm_users', candidate_id)
+            if rec and rec.get('id'):
+                return rec
+        except Exception:
+            pass
+
+    candidate_email = str(email or '').strip().lower()
+    if candidate_email:
+        try:
+            users = _get_items(pocketbase_client.get_records('fm_users', params={'perPage': 1, 'filter': f'email = "{candidate_email}"'}))
+            if users:
+                return users[0]
+        except Exception:
+            pass
+
+    return None
+
+
+def alliance_invite_member(alliance_id: str, payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    staff_ids = _normalize_relation_ids(existing.get('staff'))
+    if current_user_id != owner_id and current_user_id not in staff_ids:
+        raise HTTPException(status_code=403, detail='Insufficient permissions')
+
+    invited = _resolve_fm_user_from_ref(payload.get('invited_user_id'), payload.get('invited_email'))
+    if not invited:
+        raise HTTPException(status_code=404, detail='Invited user not found')
+
+    try:
+        _append_alliance_log(
+            alliance_id=alliance_id,
+            event='member_invited',
+            actor_user_id=current_user_id,
+            world=str(existing.get('world') or '').strip() or None,
+            payload={
+                'invited_user_id': str(invited.get('id') or '').strip() or None,
+                'invited_email': str(invited.get('email') or '').strip().lower() or None,
+            },
+        )
+    except Exception:
+        pass
+
+    return {
+        'ok': True,
+        'alliance_id': alliance_id,
+        'invited_user': {
+            'id': invited.get('id'),
+            'email': invited.get('email'),
+            'username': invited.get('username') or invited.get('nickname') or invited.get('email'),
+        },
+    }
+
+
+def alliance_add_member(alliance_id: str, payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    staff_ids = _normalize_relation_ids(existing.get('staff'))
+    can_manage = current_user_id == owner_id or current_user_id in staff_ids
+
+    target = _resolve_fm_user_from_ref(payload.get('member_user_id') or payload.get('user_id_to_add'), payload.get('member_email'))
+    if not target and not can_manage:
+        target = _resolve_fm_user_from_ref(current_user_id, None)
+    if not target:
+        raise HTTPException(status_code=404, detail='Member user not found')
+
+    target_id = str(target.get('id') or '').strip()
+    if not target_id:
+        raise HTTPException(status_code=400, detail='member_user_id required')
+
+    if not can_manage and target_id != current_user_id:
+        raise HTTPException(status_code=403, detail='Insufficient permissions')
+
+    members = _normalize_relation_ids(existing.get('members'))
+    if owner_id and owner_id not in members:
+        members.insert(0, owner_id)
+    already_member = target_id in members
+    if target_id not in members:
+        members.append(target_id)
+
+    updated = pocketbase_client.update_record('alliances', alliance_id, {'members': list(dict.fromkeys(members))})
+    if not already_member:
+        _set_user_alliance_relation(target_id, alliance_id)
+    members_updated = _normalize_relation_ids(updated.get('members'))
+    staff_updated = _normalize_relation_ids(updated.get('staff'))
+    world_updated = str(updated.get('world') or existing.get('world') or '').strip()
+    member_details = _build_alliance_member_details(members_updated, owner_id, staff_updated, world_updated or None)
+
+    if not already_member:
+        try:
+            _append_alliance_log(
+                alliance_id=alliance_id,
+                event='member_added',
+                actor_user_id=current_user_id,
+                world=world_updated or None,
+                payload={
+                    'member_user_id': target_id,
+                    'member_email': str(target.get('email') or '').strip().lower() or None,
+                },
+            )
+        except Exception:
+            pass
+
+    return {
+        'id': updated.get('id'),
+        'alliance_name': updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance',
+        'tag': str(updated.get('tag') or existing.get('tag') or _safe_tag_from_name(str(updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance'))[:5]).strip().upper(),
+        'alliance_desc': updated.get('alliance_desc') or existing.get('alliance_desc') or '',
+        'world': world_updated,
+        'members': members_updated,
+        'staff': staff_updated,
+        'logo_url': updated.get('logo_url') or _read_alliance_settings_entry(str(updated.get('id') or alliance_id)).get('logo_url'),
+        'members_details': member_details,
+    }
+
+
+def alliance_set_staff(alliance_id: str, payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    if current_user_id != owner_id:
+        raise HTTPException(status_code=403, detail='Only leader can manage staff')
+
+    members = _normalize_relation_ids(existing.get('members'))
+    if owner_id and owner_id not in members:
+        members.insert(0, owner_id)
+
+    requested_staff = _normalize_relation_ids(payload.get('staff'))
+    requested_staff = [sid for sid in requested_staff if sid in members]
+    if owner_id and owner_id not in requested_staff:
+        requested_staff.insert(0, owner_id)
+
+    updated = pocketbase_client.update_record('alliances', alliance_id, {'staff': list(dict.fromkeys(requested_staff))})
+    staff_updated = _normalize_relation_ids(updated.get('staff'))
+    world_updated = str(updated.get('world') or existing.get('world') or '').strip()
+    member_details = _build_alliance_member_details(members, owner_id, staff_updated, world_updated or None)
+
+    try:
+        _append_alliance_log(
+            alliance_id=alliance_id,
+            event='staff_updated',
+            actor_user_id=current_user_id,
+            world=world_updated or None,
+            payload={
+                'staff_user_ids': staff_updated,
+            },
+        )
+    except Exception:
+        pass
+
+    return {
+        'id': updated.get('id'),
+        'alliance_name': updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance',
+        'tag': str(updated.get('tag') or existing.get('tag') or _safe_tag_from_name(str(updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance'))[:5]).strip().upper(),
+        'alliance_desc': updated.get('alliance_desc') or existing.get('alliance_desc') or '',
+        'world': world_updated,
+        'members': members,
+        'staff': staff_updated,
+        'logo_url': updated.get('logo_url') or _read_alliance_settings_entry(str(updated.get('id') or alliance_id)).get('logo_url'),
+        'members_details': member_details,
+    }
+
+
+def alliance_join(alliance_id: str, payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    members = _normalize_relation_ids(existing.get('members'))
+    staff = _normalize_relation_ids(existing.get('staff'))
+    if owner_id and owner_id not in members:
+        members.insert(0, owner_id)
+    if owner_id and owner_id not in staff:
+        staff.insert(0, owner_id)
+
+    already_member = current_user_id in members
+    if not already_member:
+        members.append(current_user_id)
+
+    updated = pocketbase_client.update_record('alliances', alliance_id, {'members': list(dict.fromkeys(members))})
+    if not already_member:
+        _set_user_alliance_relation(current_user_id, alliance_id)
+    members_updated = _normalize_relation_ids(updated.get('members'))
+    staff_updated = _normalize_relation_ids(updated.get('staff'))
+    world_updated = str(updated.get('world') or existing.get('world') or '').strip()
+    member_details = _build_alliance_member_details(members_updated, owner_id, staff_updated, world_updated or None)
+
+    if not already_member:
+        try:
+            _append_alliance_log(
+                alliance_id=alliance_id,
+                event='member_joined',
+                actor_user_id=current_user_id,
+                world=world_updated or None,
+                payload={'member_user_id': current_user_id},
+            )
+        except Exception:
+            pass
+
+    return {
+        'id': updated.get('id'),
+        'user': owner_id,
+        'world': world_updated,
+        'alliance_name': updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance',
+        'tag': str(updated.get('tag') or existing.get('tag') or _safe_tag_from_name(str(updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance'))[:5]).strip().upper(),
+        'alliance_desc': updated.get('alliance_desc') or existing.get('alliance_desc') or '',
+        'members': members_updated,
+        'staff': staff_updated,
+        'logo_url': updated.get('logo_url') or _read_alliance_settings_entry(str(updated.get('id') or alliance_id)).get('logo_url'),
+        'founded_at': updated.get('founded_at') or existing.get('founded_at'),
+        'created': updated.get('created') or existing.get('created'),
+        'updated': updated.get('updated') or existing.get('updated'),
+        'members_details': member_details,
+    }
+
+
+def alliance_leave(alliance_id: str, payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    if current_user_id == owner_id:
+        raise HTTPException(status_code=400, detail='Leader cannot leave without transfer or disband')
+
+    members = _normalize_relation_ids(existing.get('members'))
+    staff = _normalize_relation_ids(existing.get('staff'))
+    next_members = [mid for mid in members if mid != current_user_id]
+    next_staff = [sid for sid in staff if sid != current_user_id]
+    if owner_id and owner_id not in next_members:
+        next_members.insert(0, owner_id)
+    if owner_id and owner_id not in next_staff:
+        next_staff.insert(0, owner_id)
+
+    updated = pocketbase_client.update_record('alliances', alliance_id, {
+        'members': list(dict.fromkeys(next_members)),
+        'staff': list(dict.fromkeys(next_staff)),
+    })
+    _set_user_alliance_relation(current_user_id, None)
+    world_updated = str(updated.get('world') or existing.get('world') or '').strip()
+
+    try:
+        _append_alliance_log(
+            alliance_id=alliance_id,
+            event='member_left',
+            actor_user_id=current_user_id,
+            world=world_updated or None,
+            payload={'member_user_id': current_user_id},
+        )
+    except Exception:
+        pass
+
+    return {
+        'ok': True,
+        'alliance_id': alliance_id,
+        'left_user_id': current_user_id,
+        'members': _normalize_relation_ids(updated.get('members')),
+        'staff': _normalize_relation_ids(updated.get('staff')),
+    }
+
+
+def alliance_transfer_leadership(alliance_id: str, payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    if current_user_id != owner_id:
+        raise HTTPException(status_code=403, detail='Only leader can transfer leadership')
+
+    target_user_id = str(payload.get('target_user_id') or payload.get('new_leader_user_id') or '').strip()
+    if not target_user_id:
+        raise HTTPException(status_code=400, detail='target_user_id required')
+    if target_user_id == owner_id:
+        raise HTTPException(status_code=400, detail='target_user_id must be different from current leader')
+
+    members = _normalize_relation_ids(existing.get('members'))
+    if owner_id and owner_id not in members:
+        members.insert(0, owner_id)
+    if target_user_id not in members:
+        raise HTTPException(status_code=400, detail='Target user must be alliance member')
+
+    existing_staff = _normalize_relation_ids(existing.get('staff'))
+    next_staff = [target_user_id] + [sid for sid in existing_staff if sid not in (owner_id, target_user_id)]
+
+    updated = pocketbase_client.update_record('alliances', alliance_id, {
+        'user': target_user_id,
+        'staff': list(dict.fromkeys(next_staff)),
+    })
+    _set_user_alliance_relation(target_user_id, alliance_id)
+
+    members_updated = _normalize_relation_ids(updated.get('members'))
+    if target_user_id not in members_updated:
+        members_updated.append(target_user_id)
+    staff_updated = _normalize_relation_ids(updated.get('staff'))
+    world_updated = str(updated.get('world') or existing.get('world') or '').strip()
+    member_details = _build_alliance_member_details(members_updated, target_user_id, staff_updated, world_updated or None)
+
+    try:
+        _append_alliance_log(
+            alliance_id=alliance_id,
+            event='leadership_transferred',
+            actor_user_id=current_user_id,
+            world=world_updated or None,
+            payload={
+                'from_user_id': current_user_id,
+                'to_user_id': target_user_id,
+            },
+        )
+    except Exception:
+        pass
+
+    return {
+        'id': updated.get('id'),
+        'user': target_user_id,
+        'world': world_updated,
+        'alliance_name': updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance',
+        'tag': str(updated.get('tag') or existing.get('tag') or _safe_tag_from_name(str(updated.get('alliance_name') or existing.get('alliance_name') or 'Alliance'))[:5]).strip().upper(),
+        'alliance_desc': updated.get('alliance_desc') or existing.get('alliance_desc') or '',
+        'members': members_updated,
+        'staff': staff_updated,
+        'logo_url': updated.get('logo_url') or _read_alliance_settings_entry(str(updated.get('id') or alliance_id)).get('logo_url'),
+        'founded_at': updated.get('founded_at') or existing.get('founded_at'),
+        'created': updated.get('created') or existing.get('created'),
+        'updated': updated.get('updated') or existing.get('updated'),
+        'members_details': member_details,
+    }
+
+
+def alliance_logs_list(alliance_id: str, payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    members = _normalize_relation_ids(existing.get('members'))
+    staff = _normalize_relation_ids(existing.get('staff'))
+    if owner_id and owner_id not in members:
+        members.insert(0, owner_id)
+    if owner_id and owner_id not in staff:
+        staff.insert(0, owner_id)
+
+    if current_user_id != owner_id and current_user_id not in members and current_user_id not in staff:
+        raise HTTPException(status_code=403, detail='Insufficient permissions')
+
+    limit = payload.get('limit')
+    try:
+        limit_int = int(limit) if limit is not None else 50
+    except Exception:
+        limit_int = 50
+
+    logs = _list_alliance_logs(
+        alliance_id=alliance_id,
+        limit=limit_int,
+        before=payload.get('before'),
+        event=payload.get('event'),
+    )
+    next_before = logs[-1].get('ts') if len(logs) >= max(1, min(limit_int, ALLIANCE_LOG_MAX_LIMIT)) else None
+
+    return {
+        'ok': True,
+        'alliance_id': alliance_id,
+        'logs': logs,
+        'next_before': next_before,
+    }
+
+
+def alliance_logs_append(alliance_id: str, payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    staff = _normalize_relation_ids(existing.get('staff'))
+    if owner_id and owner_id not in staff:
+        staff.insert(0, owner_id)
+    if current_user_id != owner_id and current_user_id not in staff:
+        raise HTTPException(status_code=403, detail='Insufficient permissions')
+
+    event = str(payload.get('event') or '').strip().lower()
+    if len(event) < 2:
+        raise HTTPException(status_code=400, detail='event is required')
+
+    details = payload.get('payload')
+    if details is not None and not isinstance(details, dict):
+        raise HTTPException(status_code=400, detail='payload must be an object')
+
+    entry = _append_alliance_log(
+        alliance_id=alliance_id,
+        event=event,
+        actor_user_id=current_user_id,
+        world=str(existing.get('world') or '').strip() or None,
+        payload=details if isinstance(details, dict) else {},
+    )
+
+    return {
+        'ok': True,
+        'alliance_id': alliance_id,
+        'log': entry,
+    }
+
+
+def alliance_settings_get(alliance_id: str, request: Request):
+    current_user_id = _gateway_current_user_id(request)
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    members = _normalize_relation_ids(existing.get('members'))
+    staff = _normalize_relation_ids(existing.get('staff'))
+    if owner_id and owner_id not in members:
+        members.insert(0, owner_id)
+    if owner_id and owner_id not in staff:
+        staff.insert(0, owner_id)
+
+    if current_user_id not in members and current_user_id not in staff and current_user_id != owner_id:
+        raise HTTPException(status_code=403, detail='Insufficient permissions')
+
+    entry = _read_alliance_settings_entry(alliance_id)
+    return {
+        'ok': True,
+        'alliance_id': alliance_id,
+        'discord_config': entry.get('discord_config'),
+        'notification_prefs': entry.get('notification_prefs'),
+        'logo_url': entry.get('logo_url') or existing.get('logo_url'),
+        'updated_at': entry.get('updated_at'),
+    }
+
+
+def alliance_settings_set(alliance_id: str, payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    staff = _normalize_relation_ids(existing.get('staff'))
+    if owner_id and owner_id not in staff:
+        staff.insert(0, owner_id)
+    if current_user_id != owner_id and current_user_id not in staff:
+        raise HTTPException(status_code=403, detail='Insufficient permissions')
+
+    patch: Dict[str, Any] = {}
+    if isinstance(payload.get('discord_config'), dict):
+        patch['discord_config'] = payload.get('discord_config')
+    if isinstance(payload.get('notification_prefs'), dict):
+        patch['notification_prefs'] = payload.get('notification_prefs')
+    if 'logo_url' in payload:
+        patch['logo_url'] = payload.get('logo_url')
+
+    if not patch:
+        raise HTTPException(status_code=400, detail='Nothing to update')
+
+    stored = _write_alliance_settings_entry(alliance_id, patch)
+    if 'logo_url' in patch:
+        try:
+            pocketbase_client.update_record('alliances', alliance_id, {'logo_url': stored.get('logo_url')})
+        except Exception:
+            pass
+
+    try:
+        _append_alliance_log(
+            alliance_id=alliance_id,
+            event='settings_updated',
+            actor_user_id=current_user_id,
+            world=str(existing.get('world') or '').strip() or None,
+            payload={
+                'changed_sections': list(patch.keys()),
+            },
+        )
+    except Exception:
+        pass
+
+    return {
+        'ok': True,
+        'alliance_id': alliance_id,
+        'discord_config': stored.get('discord_config'),
+        'notification_prefs': stored.get('notification_prefs'),
+        'logo_url': stored.get('logo_url'),
+        'updated_at': stored.get('updated_at'),
+    }
+
+
+def alliance_client_state_get(payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    entry = _read_alliance_client_state_entry(current_user_id)
+    return {
+        'ok': True,
+        'user_id': current_user_id,
+        'notifications': entry.get('notifications') if isinstance(entry.get('notifications'), list) else [],
+        'member_overrides': entry.get('member_overrides') if isinstance(entry.get('member_overrides'), dict) else {},
+        'updated_at': entry.get('updated_at'),
+    }
+
+
+def alliance_client_state_set(payload: Dict[str, Any], request: Request):
+    current_user_id = _gateway_current_user_id(request, payload.get('user_id'))
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    patch: Dict[str, Any] = {}
+    if 'notifications' in payload:
+        if not isinstance(payload.get('notifications'), list):
+            raise HTTPException(status_code=400, detail='notifications must be an array')
+        patch['notifications'] = payload.get('notifications')
+    if 'member_overrides' in payload:
+        if not isinstance(payload.get('member_overrides'), dict):
+            raise HTTPException(status_code=400, detail='member_overrides must be an object')
+        patch['member_overrides'] = payload.get('member_overrides')
+
+    if not patch:
+        raise HTTPException(status_code=400, detail='Nothing to update')
+
+    updated = _write_alliance_client_state_entry(current_user_id, patch)
+    return {
+        'ok': True,
+        'user_id': current_user_id,
+        'notifications': updated.get('notifications') if isinstance(updated.get('notifications'), list) else [],
+        'member_overrides': updated.get('member_overrides') if isinstance(updated.get('member_overrides'), dict) else {},
+        'updated_at': updated.get('updated_at'),
+    }
+
+
+def alliance_discord_resources(alliance_id: str, request: Request, server_id: Optional[str] = None):
+    current_user_id = _gateway_current_user_id(request)
+    if not current_user_id:
+        raise HTTPException(status_code=401, detail='Authentication required')
+
+    existing = pocketbase_client.get_record('alliances', alliance_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail='Alliance not found')
+
+    owner_id = str(existing.get('user') or '').strip()
+    members = _normalize_relation_ids(existing.get('members'))
+    staff = _normalize_relation_ids(existing.get('staff'))
+    if owner_id and owner_id not in members:
+        members.insert(0, owner_id)
+    if owner_id and owner_id not in staff:
+        staff.insert(0, owner_id)
+
+    if current_user_id not in members and current_user_id not in staff and current_user_id != owner_id:
+        raise HTTPException(status_code=403, detail='Insufficient permissions')
+
+    settings_entry = _read_alliance_settings_entry(alliance_id)
+    discord_cfg = settings_entry.get('discord_config') if isinstance(settings_entry.get('discord_config'), dict) else {}
+    selected_server_id = str(server_id or discord_cfg.get('serverId') or '').strip()
+    selected_server_name = str(discord_cfg.get('serverName') or '').strip()
+
+    bot_token = _discord_bot_token_from_config()
+    guilds = _discord_list_guilds(bot_token)
+
+    if not guilds and selected_server_id:
+        guilds = [{'id': selected_server_id, 'name': selected_server_name or f'Server {selected_server_id[:6]}'}]
+
+    if not selected_server_id and guilds:
+        selected_server_id = str(guilds[0].get('id') or '')
+        selected_server_name = str(guilds[0].get('name') or '')
+
+    channels = _discord_list_channels(bot_token, selected_server_id) if selected_server_id else []
+    roles = _discord_list_roles(bot_token, selected_server_id) if selected_server_id else []
+
+    return {
+        'ok': True,
+        'alliance_id': alliance_id,
+        'bot_connected': bool(bot_token),
+        'invite_url': str(discord_cfg.get('botInviteUrl') or _default_discord_bot_invite_url()),
+        'guilds': guilds,
+        'selected_server_id': selected_server_id or None,
+        'channels': channels,
+        'roles': roles,
+    }
+
+
 def _find_fm_user_by_email(email: str):
-    # Try PocketBase first
     try:
         resp = pocketbase_client.get_records('fm_users')
         items = resp.get('items') if isinstance(resp, dict) else resp
@@ -3230,19 +8820,11 @@ def _find_fm_user_by_email(email: str):
             if it.get('email','').lower() == email.lower():
                 return it
     except Exception:
-        pass
-
-    # Fallback to local storage
-    data = read_data()
-    users = data.get('users', [])
-    for u in users:
-        if u.get('email','').lower() == email.lower():
-            return u
+        return None
     return None
 
 
 def _find_airline_by_user(fm_user_id: Optional[str], email: Optional[str]):
-    # Try PocketBase
     try:
         resp = pocketbase_client.get_records('airlines')
         items = resp.get('items') if isinstance(resp, dict) else resp
@@ -3254,19 +8836,7 @@ def _find_airline_by_user(fm_user_id: Optional[str], email: Optional[str]):
             if email and (it.get('user_email') == email or it.get('ownerEmail') == email or it.get('email') == email):
                 return it
     except Exception:
-        pass
-
-    # Fallback local
-    data = read_data()
-    for a in data.get('airlines', []):
-        try:
-            if fm_user_id and a.get('user') == fm_user_id:
-                return a
-            # check nested airline.ownerEmail or airline fields
-            if email and (a.get('airline', {}).get('ownerEmail') == email or a.get('email') == email):
-                return a
-        except Exception:
-            continue
+        return None
     return None
 
 
@@ -3307,9 +8877,7 @@ def api_dashboard(email: Optional[str] = None):
         else:
             dashboard['stats']['fleetCount'] = len(fleet_items or [])
     except Exception:
-        # fallback to local
-        data = read_data()
-        dashboard['stats']['fleetCount'] = len(data.get('fleet', []))
+        dashboard['stats']['fleetCount'] = 0
 
     try:
         routes_resp = pocketbase_client.get_records('routes')
@@ -3319,8 +8887,7 @@ def api_dashboard(email: Optional[str] = None):
         else:
             dashboard['stats']['routesCount'] = len(routes_items or [])
     except Exception:
-        data = read_data()
-        dashboard['stats']['routesCount'] = len(data.get('routes', []))
+        dashboard['stats']['routesCount'] = 0
 
     return dashboard
 
@@ -3339,9 +8906,8 @@ def api_fleet(email: Optional[str] = None, airlineId: Optional[str] = None):
             resp = pocketbase_client.get_records('aircraft_world')
             items = resp.get('items') if isinstance(resp, dict) else resp
             return [i for i in (items or []) if i.get('airline') == airlineId or i.get('owner') == airlineId]
-        except Exception:
-            data = read_data()
-            return [f for f in data.get('fleet', []) if f.get('airlineId') == airlineId]
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f'PocketBase fleet read failed: {e}')
     if fm_user:
         airline = _find_airline_by_user(fm_user.get('id'), fm_user.get('email'))
     if airline:
@@ -3349,9 +8915,8 @@ def api_fleet(email: Optional[str] = None, airlineId: Optional[str] = None):
             resp = pocketbase_client.get_records('aircraft_world')
             items = resp.get('items') if isinstance(resp, dict) else resp
             return [i for i in (items or []) if i.get('airline') == (airline.get('id') if isinstance(airline, dict) else airline)]
-        except Exception:
-            data = read_data()
-            return [f for f in data.get('fleet', []) if f.get('serverId') == (airline.get('serverId') if isinstance(airline, dict) else None)]
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f'PocketBase fleet read failed: {e}')
 
     # Default: return empty
     return []
@@ -3534,34 +9099,11 @@ def api_aircraft_purchase(payload: PurchasePayload):
     except Exception:
         pass
 
-    # Try create in PocketBase; if it fails, fallback to local storage
+    # PocketBase-only create
     try:
         created = pocketbase_client.create_record('aircraft_world', pb_payload)
     except Exception as e:
-        # Fallback: persist to local storage and return fallback indicator (include PB error text)
-        try:
-            data = read_data()
-            fleet = data.setdefault('fleet', [])
-            local_rec = {
-                'id': 'local-' + str(int(time.time() * 1000)),
-                'airlineId': payload.airlineId,
-                'modelId': payload.modelId,
-                'modelName': payload.modelName,
-                'price': price,
-                'status': 'available',
-                'bought_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-            }
-            if payload.serverId:
-                local_rec['serverId'] = payload.serverId
-            if aircraft_payload.get('seat_configuration'):
-                local_rec['seat_configuration'] = aircraft_payload.get('seat_configuration')
-            if aircraft_payload.get('addons'):
-                local_rec['addons'] = aircraft_payload.get('addons')
-            fleet.append(local_rec)
-            write_data(data)
-            return {'aircraft': local_rec, 'airline': airline, 'fallback': True, 'pb_error': str(e)}
-        except Exception as e2:
-            raise HTTPException(status_code=500, detail=f'Failed to create aircraft record: {e} / {e2}')
+        raise HTTPException(status_code=502, detail=f'Failed to create aircraft record in PocketBase: {e}')
 
     # attempt to decrement airline balance
     if balance is not None:
@@ -3594,9 +9136,8 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
             resp = pocketbase_client.get_records('routes')
             items = resp.get('items') if isinstance(resp, dict) else resp
             return [r for r in (items or []) if r.get('airline') == airlineId or r.get('owner') == airlineId]
-        except Exception:
-            data = read_data()
-            return [r for r in data.get('routes', []) if r.get('airlineId') == airlineId]
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f'PocketBase routes read failed: {e}')
 
     airline = None
     if fm_user:
@@ -3606,9 +9147,8 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
             resp = pocketbase_client.get_records('routes')
             items = resp.get('items') if isinstance(resp, dict) else resp
             return [r for r in (items or []) if r.get('airline') == (airline.get('id') if isinstance(airline, dict) else airline)]
-        except Exception:
-            data = read_data()
-            return [r for r in data.get('routes', []) if r.get('serverId') == (airline.get('serverId') if isinstance(airline, dict) else None)]
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f'PocketBase routes read failed: {e}')
 
     # Enrich routes with assigned aircraft details (seat counts, config)
     try:
@@ -3617,8 +9157,7 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
             aw_resp = pocketbase_client.get_records('aircraft_world')
             aw_items = aw_resp.get('items') if isinstance(aw_resp, dict) else aw_resp
         except Exception:
-            data = read_data()
-            aw_items = data.get('fleet', [])
+            aw_items = []
 
         def _enrich(r):
             assigned = []
@@ -3661,20 +9200,7 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
             updated = pocketbase_client.update_record('aircraft_world', aid, {'current_route': str(rid)})
             return {'assigned': True, 'aircraft': updated}
         except Exception as e:
-            # fallback to local
-            try:
-                data = read_data()
-                fleet = data.get('fleet', [])
-                for i, a in enumerate(fleet):
-                    if str(a.get('id')) == str(aid):
-                        fleet[i]['current_route'] = str(rid)
-                        write_data(data)
-                        return {'assigned': True, 'aircraft': fleet[i], 'fallback': True}
-                raise HTTPException(status_code=404, detail='Aircraft not found')
-            except HTTPException:
-                raise
-            except Exception as e2:
-                raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=502, detail=f'PocketBase assign failed: {e}')
 
 
     @app.post('/api/aircraft/unassign')
@@ -3688,19 +9214,7 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
             updated = pocketbase_client.update_record('aircraft_world', aid, {'current_route': ''})
             return {'unassigned': True, 'aircraft': updated}
         except Exception as e:
-            try:
-                data = read_data()
-                fleet = data.get('fleet', [])
-                for i, a in enumerate(fleet):
-                    if str(a.get('id')) == str(aid):
-                        fleet[i].pop('current_route', None)
-                        write_data(data)
-                        return {'unassigned': True, 'aircraft': fleet[i], 'fallback': True}
-                raise HTTPException(status_code=404, detail='Aircraft not found')
-            except HTTPException:
-                raise
-            except Exception:
-                raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=502, detail=f'PocketBase unassign failed: {e}')
 
 
     @app.post('/api/aircraft/assign_auto')
@@ -3717,8 +9231,7 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
         try:
             route = pocketbase_client.get_record('routes', rid)
         except Exception:
-            data = read_data()
-            route = next((r for r in data.get('routes', []) if str(r.get('id')) == str(rid)), None)
+            route = None
         if not route:
             raise HTTPException(status_code=404, detail='Route not found')
         # determine required seats from demand if not provided
@@ -3745,8 +9258,7 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
             aw_resp = pocketbase_client.get_records('aircraft_world')
             aw_items = aw_resp.get('items') if isinstance(aw_resp, dict) else aw_resp
         except Exception:
-            data = read_data()
-            aw_items = data.get('fleet', [])
+            aw_items = []
 
         for a in (aw_items or []):
             if a.get('status') and a.get('status') != 'active':
@@ -3781,18 +9293,7 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
                 assigned.append(a)
                 seats_alloc += int(item.get('seats') or 0)
             except Exception:
-                # fallback local update
-                try:
-                    data = read_data()
-                    for i, f in enumerate(data.get('fleet', [])):
-                        if str(f.get('id')) == str(a.get('id')):
-                            data['fleet'][i]['current_route'] = str(rid)
-                            write_data(data)
-                            assigned.append(a)
-                            seats_alloc += int(item.get('seats') or 0)
-                            break
-                except Exception:
-                    continue
+                continue
 
         return {'routeId': rid, 'requestedSeats': req, 'assignedCount': len(assigned), 'assignedSeats': seats_alloc, 'assigned': assigned}
 
@@ -3803,8 +9304,7 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
         resp = pocketbase_client.get_records('routes')
         items = resp.get('items') if isinstance(resp, dict) else resp
     except Exception:
-        data = read_data()
-        items = data.get('routes', [])
+        items = []
 
     for r in (items or []):
         if airlineId and (r.get('airline') != airlineId and r.get('owner') != airlineId and r.get('airlineId') != airlineId):
@@ -3816,7 +9316,7 @@ def api_routes(email: Optional[str] = None, airlineId: Optional[str] = None):
 
 @app.post('/api/routes')
 def api_create_route(payload: dict):
-    """Create a route record in PocketBase `routes` collection or persist to local data.json on failure."""
+    """Create a route record in PocketBase `routes` collection."""
     try:
         # If frontend sent slots_info as a JSON string, parse it so PB stores structured data
         if isinstance(payload.get('slots_info'), str):
@@ -3830,23 +9330,12 @@ def api_create_route(payload: dict):
         created = pocketbase_client.create_record('routes', payload)
         return {'route': created}
     except Exception as e:
-        # fallback to local storage
-        try:
-            data = read_data()
-            routes = data.setdefault('routes', [])
-            new_route = payload.copy()
-            if not new_route.get('id'):
-                new_route['id'] = str(int(time.time() * 1000))
-            routes.append(new_route)
-            write_data(data)
-            return {'route': new_route, 'fallback': True}
-        except Exception as e2:
-            raise HTTPException(status_code=500, detail=f'Failed to create route: {e} / {e2}')
+        raise HTTPException(status_code=502, detail=f'Failed to create route in PocketBase: {e}')
 
 
 @app.get('/api/aircraft_configs')
 def api_list_aircraft_configs(airlineId: Optional[str] = None, email: Optional[str] = None):
-    """List aircraft seat configurations. Tries PocketBase first, falls back to local `savedSeatConfigurations` in data.json."""
+    """List aircraft seat configurations from PocketBase."""
     try:
         resp = pocketbase_client.get_records('aircraft_configs')
         items = resp.get('items') if isinstance(resp, dict) else resp
@@ -3861,13 +9350,8 @@ def api_list_aircraft_configs(airlineId: Optional[str] = None, email: Optional[s
                     continue
             results.append(it)
         return results
-    except Exception:
-        # fallback to local savedSeatConfigurations
-        data = read_data()
-        saved = data.get('savedSeatConfigurations') or []
-        if airlineId:
-            saved = [s for s in saved if s.get('airlineId') == airlineId]
-        return saved
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'Failed to list aircraft configs from PocketBase: {e}')
 
 
 @app.post('/api/aircraft_configs')
@@ -3881,19 +9365,8 @@ def api_create_aircraft_config(payload: dict):
                 pass
         created = pocketbase_client.create_record('aircraft_configs', payload)
         return {'config': created}
-    except Exception:
-        # fallback to local
-        try:
-            data = read_data()
-            configs = data.setdefault('savedSeatConfigurations', [])
-            newc = payload.copy()
-            if not newc.get('id'):
-                newc['id'] = str(int(time.time() * 1000))
-            configs.append(newc)
-            write_data(data)
-            return {'config': newc, 'fallback': True}
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'Failed to create aircraft config in PocketBase: {e}')
 
 
 @app.patch('/api/aircraft_configs/{config_id}')
@@ -3906,69 +9379,119 @@ def api_update_aircraft_config(config_id: str, payload: dict):
                 pass
         updated = pocketbase_client.update_record('aircraft_configs', config_id, payload)
         return {'config': updated}
-    except Exception:
-        # fallback to local update
-        try:
-            data = read_data()
-            configs = data.get('savedSeatConfigurations', [])
-            for i, c in enumerate(configs):
-                if str(c.get('id')) == str(config_id):
-                    configs[i] = {**c, **payload}
-                    write_data(data)
-                    return {'config': configs[i], 'fallback': True}
-            raise HTTPException(status_code=404, detail='Config not found')
-        except HTTPException:
-            raise
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f'Failed to update aircraft config in PocketBase: {e}')
 
 
 @app.post('/api/register_full')
 def register_full(payload: FullRegisterPayload):
     """Register fm_user and create an airline record in PocketBase using schema fields from PB collections."""
     try:
-        pb_user = pocketbase_client.create_user(
-            payload.email,
-            payload.password,
-            {
-                'username': payload.nickname,
-                'emailVisibility': True,
-            }
-        )
-        pb_user_id = pb_user.get('id') if isinstance(pb_user, dict) else None
-        if not pb_user_id:
-            raise Exception('fm_users record id not returned')
+        pb_user = None
+        pb_user_id = None
+        email_norm = str(payload.email or '').strip().lower()
+        auth = None
+        user_auth_token = None
+
+        try:
+            pb_user = pocketbase_client.create_user(
+                payload.email,
+                payload.password,
+                {
+                    'username': payload.nickname,
+                    'emailVisibility': True,
+                }
+            )
+            pb_user_id = pb_user.get('id') if isinstance(pb_user, dict) else None
+            if not pb_user_id:
+                raise Exception('fm_users record id not returned')
+        except Exception as create_err:
+            err_text = str(create_err)
+            duplicate_email = (
+                'validation_not_unique' in err_text
+                and ('email' in err_text.lower())
+            )
+            if not duplicate_email:
+                raise
+
+            # Existing user flow: verify credentials and reuse record id.
+            existing_users = _get_items(
+                pocketbase_client.get_records(
+                    'fm_users',
+                    params={'perPage': 1, 'filter': f'email = "{email_norm}"'}
+                )
+            )
+            if not existing_users:
+                raise HTTPException(status_code=409, detail='Email is already registered')
+
+            existing_user = existing_users[0]
+            pb_user_id = str(existing_user.get('id') or '')
+            if not pb_user_id:
+                raise HTTPException(status_code=409, detail='Email is already registered')
+
+            # Ensure caller owns this account.
+            try:
+                auth = pocketbase_client.auth_with_password(email_norm, payload.password)
+                user_auth_token = str((auth or {}).get('token') or '') or None
+            except Exception:
+                raise HTTPException(status_code=401, detail='Email already exists. Invalid password for existing account')
+
+            pb_user = existing_user
 
         if not payload.headquarters:
             raise HTTPException(status_code=400, detail='headquarters (airport id) is required')
 
-        world_id = payload.serverId
-        try:
-            world_rec = pocketbase_client.get_record('worlds', str(payload.serverId))
-            if not world_rec:
-                worlds = pocketbase_client.get_records('worlds', params={'perPage': 200})
-                world_items = worlds.get('items') if isinstance(worlds, dict) else worlds
-                lowered = str(payload.serverId).lower()
-                for w in (world_items or []):
-                    if (
-                        str(w.get('id') or '').lower() == lowered
-                        or str(w.get('name') or '').lower() == lowered
-                        or str(w.get('slug') or '').lower() == lowered
-                        or str(w.get('serverId') or '').lower() == lowered
-                    ):
-                        world_rec = w
-                        break
-                if not world_rec and ('test-world-1950' in lowered or lowered.startswith('test-')):
-                    for w in (world_items or []):
-                        if 'test server' in str(w.get('name') or '').lower() or int(w.get('year') or 0) == 1950:
-                            world_rec = w
-                            break
-                if not world_rec and world_items:
-                    world_rec = world_items[0]
-            if world_rec and world_rec.get('id'):
-                world_id = world_rec.get('id')
-        except Exception:
-            world_id = payload.serverId
+        headquarters_ref = str(payload.headquarters).strip()
+        if len(headquarters_ref) == 3 and headquarters_ref.isalpha():
+            iata = headquarters_ref.upper()
+            try:
+                airports = _get_items(
+                    pocketbase_client.get_records(
+                        'airports',
+                        params={'perPage': 1, 'filter': f'iata_code = "{iata}"'}
+                    )
+                )
+                if airports and airports[0].get('id'):
+                    headquarters_ref = str(airports[0].get('id'))
+                else:
+                    raise HTTPException(status_code=400, detail=f'Airport not found for IATA: {iata}')
+            except HTTPException:
+                raise
+            except Exception as e:
+                raise HTTPException(status_code=502, detail=f'Failed to resolve headquarters airport: {e}')
+
+        world_id = _resolve_world_id(payload.serverId)
+        if not world_id:
+            raise HTTPException(status_code=400, detail='Valid world/server is required')
+
+        # Idempotent recovery: if airline already exists for this user+world, return it.
+        existing_airlines = _get_items(
+            pocketbase_client.get_records(
+                'airlines',
+                params={'perPage': 1, 'filter': f'user = "{pb_user_id}" && world = "{world_id}"'}
+            )
+        )
+        if existing_airlines:
+            if auth is None:
+                try:
+                    auth = pocketbase_client.auth_with_password(payload.nickname, payload.password)
+                except Exception:
+                    try:
+                        auth = pocketbase_client.auth_with_password(payload.email, payload.password)
+                    except Exception:
+                        auth = None
+                user_auth_token = str((auth or {}).get('token') or '') or user_auth_token
+            return {'fm_user': pb_user, 'airline': existing_airlines[0], 'auth': auth}
+
+        logo_url_value = None
+        raw_logo_url = str(payload.logo_url or '').strip()
+        if raw_logo_url:
+            try:
+                parsed_logo = urlparse(raw_logo_url)
+                if parsed_logo.scheme in ('http', 'https') and parsed_logo.netloc:
+                    logo_url_value = raw_logo_url
+            except Exception:
+                logo_url_value = None
 
         airline_payload = {
             'user': pb_user_id,
@@ -3976,53 +9499,37 @@ def register_full(payload: FullRegisterPayload):
             'name': payload.airlineName,
             'iata_code': (payload.iata_code or '').upper(),
             'icao_code': (payload.icao_code or '').upper(),
-            'headquarters': payload.headquarters,
-            'logo_url': payload.logo_url,
+            'headquarters': headquarters_ref,
+            'logo_url': logo_url_value,
             'balance': 10000000,
             'status': 'active',
         }
-        airline = pocketbase_client.create_record('airlines', airline_payload)
-
-        auth = None
-        try:
-            auth = pocketbase_client.auth_with_password(payload.nickname, payload.password)
-        except Exception:
+        if auth is None:
             try:
-                auth = pocketbase_client.auth_with_password(payload.email, payload.password)
+                auth = pocketbase_client.auth_with_password(payload.nickname, payload.password)
             except Exception:
-                auth = None
+                try:
+                    auth = pocketbase_client.auth_with_password(payload.email, payload.password)
+                except Exception:
+                    auth = None
+            user_auth_token = str((auth or {}).get('token') or '') or user_auth_token
+
+        airline = pocketbase_client.create_record('airlines', airline_payload, auth_token=user_auth_token)
+
+        if auth is None:
+            try:
+                auth = pocketbase_client.auth_with_password(payload.nickname, payload.password)
+            except Exception:
+                try:
+                    auth = pocketbase_client.auth_with_password(payload.email, payload.password)
+                except Exception:
+                    auth = None
 
         return {'fm_user': pb_user, 'airline': airline, 'auth': auth}
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=502, detail=f'PocketBase register_full failed: {e}')
-
-
-@app.get('/api/airports')
-def api_airports():
-    """Return airports list from PocketBase (collection 'airports') or empty list on failure."""
-    try:
-        resp = pocketbase_client.get_records('airports')
-        items = resp.get('items') if isinstance(resp, dict) else resp
-        # normalize fields
-        result = []
-        for it in (items or []):
-            ai = {
-                'id': it.get('id'),
-                'iata_code': it.get('iata_code') or it.get('iata') or it.get('code'),
-                'icao_code': it.get('icao_code') or it.get('icao'),
-                'name': it.get('name') or it.get('airport_name') or None,
-                'city': it.get('city') or None,
-                'country': it.get('country') or None,
-                'lat': it.get('lat') or it.get('latitude') or None,
-                'lon': it.get('lon') or it.get('longitude') or None,
-            }
-            result.append(ai)
-        return result
-    except Exception as e:
-        # return empty list if PocketBase not accessible
-        return []
 
 
 

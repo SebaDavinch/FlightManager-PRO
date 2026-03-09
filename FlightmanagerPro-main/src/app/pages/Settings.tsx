@@ -75,11 +75,6 @@ interface SettingsState {
   soundEffects: boolean;
   soundVolume: number;
   
-  // Privacy
-  profileVisibility: 'public' | 'friends' | 'private';
-  showStatistics: boolean;
-  allowFriendRequests: boolean;
-  
   // Accessibility
   reducedMotion: boolean;
   highContrast: boolean;
@@ -109,9 +104,6 @@ const defaultSettings: SettingsState = {
   notifyWeather: true,
   soundEffects: true,
   soundVolume: 70,
-  profileVisibility: 'public',
-  showStatistics: true,
-  allowFriendRequests: true,
   reducedMotion: false,
   highContrast: false,
   screenReader: false,
@@ -149,7 +141,6 @@ export function Settings() {
     { id: 'general', label: 'General', icon: Globe },
     { id: 'interface', label: 'Interface', icon: Palette },
     { id: 'notifications', label: 'Notifications', icon: Bell },
-    { id: 'privacy', label: 'Privacy', icon: Shield },
     { id: 'accessibility', label: 'Accessibility', icon: Accessibility },
     { id: 'account', label: 'Account', icon: User },
   ];
@@ -539,63 +530,6 @@ export function Settings() {
                       />
                     </div>
                   )}
-                </div>
-              </div>
-            </Card>
-          )}
-
-          {/* Privacy */}
-          {activeSection === 'privacy' && (
-            <Card className="bg-[#0f1420] border-[#1a1f2e] p-6">
-              <div className="flex items-center gap-3 mb-6">
-                <Shield className="w-6 h-6 text-green-400" />
-                <h2 className="text-xl font-bold text-white">Privacy Settings</h2>
-              </div>
-
-              <div className="space-y-6">
-                <div>
-                  <label className="flex items-center gap-2 text-sm font-medium text-gray-300 mb-3">
-                    <Eye className="w-4 h-4" />
-                    Profile Visibility
-                  </label>
-                  <div className="grid grid-cols-3 gap-3">
-                    {(['public', 'friends', 'private'] as const).map((visibility) => (
-                      <button
-                        key={visibility}
-                        onClick={() => updateSetting('profileVisibility', visibility)}
-                        className={`p-4 rounded-lg border-2 transition-all ${
-                          settings.profileVisibility === visibility
-                            ? 'bg-green-500/20 border-green-500 text-white'
-                            : 'bg-[#0a0e1a] border-[#1a1f2e] text-gray-400 hover:border-green-500/50'
-                        }`}
-                      >
-                        <div className="font-bold capitalize">{visibility}</div>
-                        <div className="text-xs mt-1">
-                          {visibility === 'public' && 'Everyone'}
-                          {visibility === 'friends' && 'Friends only'}
-                          {visibility === 'private' && 'Only me'}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-4">
-                  <SettingToggle
-                    icon={<Eye className="w-4 h-4" />}
-                    label="Show Statistics Publicly"
-                    description="Allow others to see your airline statistics"
-                    checked={settings.showStatistics}
-                    onChange={(checked) => updateSetting('showStatistics', checked)}
-                  />
-
-                  <SettingToggle
-                    icon={<User className="w-4 h-4" />}
-                    label="Allow Friend Requests"
-                    description="Let other players send you friend requests"
-                    checked={settings.allowFriendRequests}
-                    onChange={(checked) => updateSetting('allowFriendRequests', checked)}
-                  />
                 </div>
               </div>
             </Card>

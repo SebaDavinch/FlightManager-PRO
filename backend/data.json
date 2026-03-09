@@ -5,10 +5,11 @@
       "id": "test-world-1950",
       "name": "Test Server",
       "year": 1950,
-      "day": 1,
+      "day": 7,
       "tick_interval_minutes": 30,
       "paused": false,
-      "created": "1950-01-01T00:00:00Z"
+      "created": "1950-01-01T00:00:00Z",
+      "last_tick_at": "2026-03-04T11:45:18Z"
     }
   ],
   "users": [
@@ -25,6 +26,18 @@
       "password": "Test1234",
       "nickname": "testerbot",
       "registeredDate": "2026-02-28T23:19:19Z"
+    }
+  ],
+  "fm_admins": [
+    {
+      "id": "local-admin-1",
+      "email": "admin@example.com",
+      "password": "AdminPass123!",
+      "tokenKey": "dev-admin-token-CHANGE_ME",
+      "emailVisibility": true,
+      "verified": true,
+      "created": "2026-03-03T00:00:00Z",
+      "updated": "2026-03-03T00:00:00Z"
     }
   ],
   "game": {
@@ -13658,6 +13671,17 @@
       ],
       "created": 1676540000,
       "updated": 1772329817
+    },
+    "test-world-1950": {
+      "id": "test-world-1950",
+      "name": "Test Server",
+      "created": null,
+      "year": 1950,
+      "day": 7,
+      "last_tick_at": "2026-03-04T11:45:18Z",
+      "days_per_turn": 1,
+      "updated": 1772624720,
+      "turn": 6
     }
   },
   "routes": [
@@ -13703,10 +13727,19 @@
         "icao": "BTA",
         "logo_url": "/airlines_logos/bot.png",
         "headquarters": "SVO",
-        "balance": 10000000,
+        "balance": 10000000.0,
         "status": "active"
       },
       "lastPlayed": "2026-02-28T23:19:31Z"
+    },
+    {
+      "id": "smoke-airline-1",
+      "name": "Smoke Air",
+      "iata_code": "SM",
+      "icao_code": "SMK",
+      "headquarters": "LHR",
+      "balance": 4900000.0,
+      "world": "test-world-1950"
     }
   ],
   "fuel_index_states": {
@@ -13715,11 +13748,25 @@
       "last_change_pct": -1.739,
       "updated_at": "2026-03-01T01:50:06Z"
     }
-  }
-}s7et2pqvy88oirc": {
-      "index": 96.936,
-      "last_change_pct": -1.739,
-      "updated_at": "2026-03-01T01:50:06Z"
+  },
+  "registration_counters": {
+    "BT-": 1,
+    "SM-": 3
+  },
+  "aircraft_world_local": [
+    {
+      "id": "local-aw-1772622080981-875",
+      "world_id": "test-world-1950",
+      "airline_id": "smoke-airline-1",
+      "type_id": "smoke-type-1",
+      "registration": "SM-000003",
+      "status": "available",
+      "on_delivery": false,
+      "delivery_date": "1950-01-06",
+      "route": "",
+      "condition": 100,
+      "age": 0,
+      "created": "2026-03-04T11:01:20Z"
     }
-  }
+  ]
 }

@@ -1,16 +1,25 @@
-import { useEffect, useState } from "react";
+import { MarketHelp } from "../components/GameHelpTooltip";
+import { useState } from "react";
 import { Card } from "../components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { Clock, TrendingDown, ShoppingCart, Plane, Package } from "lucide-react";
-import { aircraftDatabase } from "../data/gameData";
+import { Clock, TrendingDown, ShoppingCart, Plane, Package, Gift, Sparkles, Truck } from "lucide-react";
+import { aircraftDatabase, DELIVERY_TIMES, STARTER_BONUS_LIMIT } from "../data/gameData";
 import { useGame } from "../contexts/GameContext";
+import { useDelivery } from "../contexts/DeliveryContext";
 import { SeatConfigurationModal, SeatConfiguration } from "../components/SeatConfigurationModal";
 import { AircraftMarketCard } from "../components/AircraftMarketCard";
 import { AircraftAddonsModal, AircraftAddon } from "../components/AircraftAddonsModal";
+import { Badge } from "../components/ui/badge";
+import { Input } from "../components/ui/input";
 import { toast } from "sonner";
+import { SlidersHorizontal, MapPin, Users, DollarSign, RotateCcw, ChevronDown, ChevronUp } from "lucide-react";
+import { Button } from "../components/ui/button";
+import { useMemo } from "react";
+import { UsedMarketTab, UsedListingAircraft } from "../components/UsedMarketTab";
 
 export function Markets() {
   const { gameState, updateGameState } = useGame();
+  const { addDeliveryOrder, isStarterBonusActive, starterBonusRemaining, getActiveDeliveries } = useDelivery();
   const [selectedTab, setSelectedTab] = useState("new");
   const [aircraftFilter, setAircraftFilter] = useState<'all' | 'passenger' | 'cargo'>('all');
   const [isSeatConfigModalOpen, setIsSeatConfigModalOpen] = useState(false);
@@ -18,38 +27,56 @@ export function Markets() {
   const [selectedAircraft, setSelectedAircraft] = useState<any>(null);
   const [purchaseType, setPurchaseType] = useState<'new' | 'used' | 'lease'>('new');
   const [seatConfig, setSeatConfig] = useState<SeatConfiguration | null>(null);
-  const [marketAircraft, setMarketAircraft] = useState<any[]>([]);
 
-  useEffect(() => {
-    const loadAircraftTypes = async () => {
-      try {
-        const r = await fetch('/api/aircraft_types');
-        if (!r.ok) return;
-        const items = await r.json();
-        const mapped = (items || []).map((it: any) => ({
-          id: it.id,
-          manufacturer: it.manufacturer,
-          model: it.model,
-          seats: Number(it.seats || 0),
-          range: Number(it.range_km || 0),
-          fuelConsumption: Number(it.fuel_burn_per_hr || 0),
-          purchasePrice: Number(it.base_acquisition_cost || 0),
-          leaseDeposit: Math.round(Number(it.base_acquisition_cost || 0) * 0.15),
-          leaseCost: Math.round(Number(it.base_acquisition_cost || 0) * 0.015),
-          category: Number(it.seats || 0) > 250 ? 'wide-body' : Number(it.seats || 0) > 120 ? 'narrow-body' : 'regional',
-          aircraftType: 'passenger' as const,
-          image: it.image,
-        }));
-        setMarketAircraft(mapped);
-      } catch (err) {
-        console.error('Failed to load aircraft types from backend', err);
-      }
+  // Advanced filters
+  const [showFilters, setShowFilters] = useState(false);
+  const [rangeMin, setRangeMin] = useState('');
+  const [rangeMax, setRangeMax] = useState('');
+  const [seatsMin, setSeatsMin] = useState('');
+  const [seatsMax, setSeatsMax] = useState('');
+  const [priceMin, setPriceMin] = useState('');
+  const [priceMax, setPriceMax] = useState('');
+
+  // Compute bounds for placeholders
+  const filterBounds = useMemo(() => {
+    const ranges = aircraftDatabase.map(a => a.range);
+    const seats = aircraftDatabase.map(a => a.seats);
+    const prices = aircraftDatabase.map(a => a.purchasePrice);
+    return {
+      rangeMin: Math.min(...ranges),
+      rangeMax: Math.max(...ranges),
+      seatsMin: Math.min(...seats),
+      seatsMax: Math.max(...seats),
+      priceMin: Math.min(...prices),
+      priceMax: Math.max(...prices),
     };
-    loadAircraftTypes();
   }, []);
 
-  // Б/у самолет�� с различными характеристиками
-  const usedAircraft = [
+  const hasActiveFilters = rangeMin || rangeMax || seatsMin || seatsMax || priceMin || priceMax;
+
+  const resetFilters = () => {
+    setRangeMin('');
+    setRangeMax('');
+    setSeatsMin('');
+    setSeatsMax('');
+    setPriceMin('');
+    setPriceMax('');
+  };
+
+  const applyAdvancedFilters = (list: any[]) => {
+    return list.filter(aircraft => {
+      if (rangeMin && aircraft.range < Number(rangeMin)) return false;
+      if (rangeMax && aircraft.range > Number(rangeMax)) return false;
+      if (seatsMin && aircraft.seats < Number(seatsMin)) return false;
+      if (seatsMax && aircraft.seats > Number(seatsMax)) return false;
+      if (priceMin && aircraft.purchasePrice < Number(priceMin) * 1_000_000) return false;
+      if (priceMax && aircraft.purchasePrice > Number(priceMax) * 1_000_000) return false;
+      return true;
+    });
+  };
+
+  // Б/у самолет с различными характеристиками
+  const usedAircraft: UsedListingAircraft[] = [
     {
       ...aircraftDatabase[0],
       id: 'used-1',
@@ -82,6 +109,14 @@ export function Markets() {
     },
   ];
 
+  // Get delivery time estimate for an aircraft
+  const getDeliveryEstimate = (aircraft: any, type: 'new' | 'used' | 'lease') => {
+    const category = aircraft.category || 'narrow-body';
+    const times = DELIVERY_TIMES[category] || DELIVERY_TIMES['narrow-body'];
+    const range = times[type] || times['new'];
+    return range;
+  };
+
   const handlePurchase = (aircraft: any, type: 'new' | 'used') => {
     if (gameState.cash < aircraft.purchasePrice) {
       toast.error("Insufficient funds!", {
@@ -90,13 +125,19 @@ export function Markets() {
       return;
     }
 
-    // Save aircraft info and open seat configuration modal
+    // Save aircraft info and open seat configuration modal (including purchasePrice for cost display)
     setSelectedAircraft({
       id: aircraft.id,
       model: aircraft.model,
       manufacturer: aircraft.manufacturer,
       maxSeats: aircraft.seats,
       purchasePrice: aircraft.purchasePrice,
+      category: aircraft.category,
+      aircraftType: aircraft.aircraftType,
+      seats: aircraft.seats,
+      range: aircraft.range,
+      fuelConsumption: aircraft.fuelConsumption,
+      cargoCapability: aircraft.cargoCapability,
     });
     setPurchaseType(type);
     setIsSeatConfigModalOpen(true);
@@ -122,7 +163,7 @@ export function Markets() {
     setIsAddonsModalOpen(true);
   };
 
-  // Final purchase with add-ons
+  // Final purchase with add-ons — now creates delivery order
   const handleAddonsConfirm = (selectedAddons: AircraftAddon[], totalCost: number) => {
     if (!selectedAircraft || !seatConfig) return;
 
@@ -134,63 +175,52 @@ export function Markets() {
       return;
     }
 
-    const doPurchase = async () => {
-      try {
-        const currentUserRaw = localStorage.getItem('currentUser');
-        const currentAirlineRaw = localStorage.getItem('currentAirline');
-        const currentServer = localStorage.getItem('currentServer');
-        const currentUser = currentUserRaw ? JSON.parse(currentUserRaw) : null;
-        const currentAirline = currentAirlineRaw ? JSON.parse(currentAirlineRaw) : null;
-        const r = await fetch('/api/v2/aircraft/purchase', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            user_id: currentUser?.id,
-            airline_id: currentAirline?.id,
-            world_id: currentServer,
-            type_id: selectedAircraft.id,
-            price: totalCost,
-          }),
-        });
-        if (!r.ok) {
-          const errText = await r.text();
-          throw new Error(errText || 'Purchase failed');
-        }
-        const result = await r.json();
-        if (result?.airline?.balance !== undefined) {
-          updateGameState({ cash: Number(result.airline.balance) });
-        } else {
-          updateGameState({ cash: gameState.cash - totalCost });
-        }
+    // Deduct total cost
+    updateGameState({
+      cash: gameState.cash - totalCost,
+    });
 
-        try {
-          const existing = JSON.parse(localStorage.getItem('gameNotifications') || '[]');
-          const deliveryNotification = result?.notification || {
-            id: `delivery-${Date.now()}`,
-            type: 'delivery',
-            title: 'Aircraft Delivered',
-            message: `${selectedAircraft.manufacturer} ${selectedAircraft.model} has been delivered to your fleet`,
-            timestamp: new Date().toISOString(),
-            read: false,
-          };
-          localStorage.setItem('gameNotifications', JSON.stringify([deliveryNotification, ...existing]));
-        } catch (error) {
-          console.warn('Unable to persist delivery notification', error);
-        }
+    // Create delivery order instead of instant add to fleet
+    const order = addDeliveryOrder({
+      aircraftId: selectedAircraft.id,
+      manufacturer: selectedAircraft.manufacturer,
+      model: selectedAircraft.model,
+      category: selectedAircraft.category || 'narrow-body',
+      aircraftType: selectedAircraft.aircraftType,
+      seats: selectedAircraft.seats || selectedAircraft.maxSeats,
+      range: selectedAircraft.range || 0,
+      fuelConsumption: selectedAircraft.fuelConsumption || 0,
+      purchasePrice: selectedAircraft.purchasePrice,
+      totalCost,
+      deliveryType: purchaseType === 'lease' ? 'lease' : purchaseType,
+      seatConfiguration: seatConfig,
+      cargoCapability: selectedAircraft.cargoCapability,
+    });
 
-        toast.success("Aircraft purchased!", {
-          description: `${selectedAircraft.manufacturer} ${selectedAircraft.model} configured with ${seatConfig.economy}E / ${seatConfig.premiumEconomy}PE / ${seatConfig.business}B / ${seatConfig.firstClass}F has been added to your fleet.`
-        });
+    // Show success message with delivery info
+    const equipmentText = seatConfig.equipmentCost && seatConfig.equipmentCost > 0
+      ? ` • Cabin equipment: $${(seatConfig.equipmentCost / 1000000).toFixed(2)}M`
+      : '';
+    const addonsText = selectedAddons.length > 0 
+      ? ` • ${selectedAddons.length} add-on${selectedAddons.length > 1 ? 's' : ''}`
+      : '';
 
-        setIsAddonsModalOpen(false);
-        setSelectedAircraft(null);
-        setSeatConfig(null);
-      } catch (err: any) {
-        toast.error('Purchase failed', { description: String(err?.message || err) });
-      }
-    };
-    doPurchase();
+    if (order.isStarterBonus) {
+      toast.success("Aircraft delivered instantly! 🎁", {
+        description: `${selectedAircraft.manufacturer} ${selectedAircraft.model} is ready in your fleet (Starter Bonus ${STARTER_BONUS_LIMIT - starterBonusRemaining + 1}/${STARTER_BONUS_LIMIT}).${equipmentText}${addonsText}`,
+        duration: 5000,
+      });
+    } else {
+      const deliveryDate = `${String(order.estimatedDelivery.day).padStart(2, '0')}.${String(order.estimatedDelivery.month).padStart(2, '0')}.${order.estimatedDelivery.year}`;
+      toast.success("Aircraft ordered!", {
+        description: `${selectedAircraft.manufacturer} ${selectedAircraft.model} — estimated delivery: ${deliveryDate} (${order.totalDeliveryDays} days).${equipmentText}${addonsText}`,
+        duration: 6000,
+      });
+    }
 
+    setIsAddonsModalOpen(false);
+    setSelectedAircraft(null);
+    setSeatConfig(null);
   };
 
   const handleLease = (aircraft: any) => {
@@ -209,6 +239,13 @@ export function Markets() {
       maxSeats: aircraft.seats,
       leaseDeposit: aircraft.leaseDeposit,
       leaseCost: aircraft.leaseCost,
+      purchasePrice: aircraft.leaseDeposit,
+      category: aircraft.category,
+      aircraftType: aircraft.aircraftType,
+      seats: aircraft.seats,
+      range: aircraft.range,
+      fuelConsumption: aircraft.fuelConsumption,
+      cargoCapability: aircraft.cargoCapability,
     });
     setPurchaseType('lease');
     setIsSeatConfigModalOpen(true);
@@ -221,23 +258,104 @@ export function Markets() {
       cash: gameState.cash - selectedAircraft.leaseDeposit,
     });
 
-    toast.success("Aircraft leased!", {
-      description: `${selectedAircraft.manufacturer} ${selectedAircraft.model} has been leased for 12 months.`
+    // Create delivery order for lease
+    const order = addDeliveryOrder({
+      aircraftId: selectedAircraft.id,
+      manufacturer: selectedAircraft.manufacturer,
+      model: selectedAircraft.model,
+      category: selectedAircraft.category || 'narrow-body',
+      aircraftType: selectedAircraft.aircraftType,
+      seats: selectedAircraft.seats || selectedAircraft.maxSeats,
+      range: selectedAircraft.range || 0,
+      fuelConsumption: selectedAircraft.fuelConsumption || 0,
+      purchasePrice: selectedAircraft.leaseDeposit,
+      totalCost: selectedAircraft.leaseDeposit,
+      deliveryType: 'lease',
+      seatConfiguration: config,
+      cargoCapability: selectedAircraft.cargoCapability,
     });
+
+    if (order.isStarterBonus) {
+      toast.success("Aircraft leased & delivered instantly! 🎁", {
+        description: `${selectedAircraft.manufacturer} ${selectedAircraft.model} is ready — Starter Bonus!`,
+      });
+    } else {
+      const deliveryDate = `${String(order.estimatedDelivery.day).padStart(2, '0')}.${String(order.estimatedDelivery.month).padStart(2, '0')}.${order.estimatedDelivery.year}`;
+      toast.success("Aircraft leased!", {
+        description: `${selectedAircraft.manufacturer} ${selectedAircraft.model} — delivery: ${deliveryDate} (${order.totalDeliveryDays} days).`,
+      });
+    }
 
     setIsSeatConfigModalOpen(false);
     setSelectedAircraft(null);
     setSeatConfig(config);
-    setIsAddonsModalOpen(true);
+    // Don't open addons modal for lease to keep it simpler
   };
+
+  const activeDeliveries = getActiveDeliveries();
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold text-white">Aircraft Market</h1>
-        <p className="text-gray-400 mt-1">Purchase new aircraft, lease, or buy from the used market</p>
+      <div className="flex items-center gap-2">
+        <div>
+          <h1 className="text-3xl font-bold text-white">Aircraft Market</h1>
+          <p className="text-gray-400 mt-1">Purchase new aircraft, lease, or buy from the used market</p>
+        </div>
+        <MarketHelp />
       </div>
+
+      {/* Starter Bonus + Active Deliveries Banner */}
+      {(isStarterBonusActive || activeDeliveries.length > 0) && (
+        <div className="flex flex-col sm:flex-row gap-3">
+          {isStarterBonusActive && (
+            <Card className="flex-1 bg-gradient-to-r from-emerald-500/10 via-green-500/5 to-teal-500/10 border-emerald-500/25 p-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-emerald-500/20 rounded-xl flex items-center justify-center flex-shrink-0">
+                  <Gift className="w-5 h-5 text-emerald-400" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-emerald-400">Starter Bonus</span>
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                  </div>
+                  <p className="text-xs text-emerald-400/70">
+                    Next {starterBonusRemaining} aircraft will be delivered <span className="font-bold">instantly</span> — no waiting!
+                  </p>
+                </div>
+                <div className="ml-auto flex gap-1">
+                  {Array.from({ length: STARTER_BONUS_LIMIT }).map((_, i) => (
+                    <div
+                      key={i}
+                      className={`w-2 h-2 rounded-full ${
+                        i < STARTER_BONUS_LIMIT - starterBonusRemaining
+                          ? 'bg-emerald-400'
+                          : 'bg-emerald-500/20 border border-emerald-500/30'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            </Card>
+          )}
+
+          {activeDeliveries.length > 0 && (
+            <Card className="flex-1 bg-gradient-to-r from-cyan-500/10 via-blue-500/5 to-indigo-500/10 border-cyan-500/25 p-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-cyan-500/20 rounded-xl flex items-center justify-center flex-shrink-0">
+                  <Truck className="w-5 h-5 text-cyan-400" />
+                </div>
+                <div>
+                  <span className="text-sm font-semibold text-cyan-400">{activeDeliveries.length} Pending Delivery</span>
+                  <p className="text-xs text-cyan-400/70">
+                    Check your Fleet page for delivery tracking details
+                  </p>
+                </div>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
 
       {/* Market Options */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -247,7 +365,7 @@ export function Markets() {
               <Clock className="w-8 h-8 text-blue-400" />
             </div>
             <div className="flex-1">
-              <h3 className="text-lg font-bold text-white mb-1">Aircraft Leasing ★</h3>
+              <h3 className="text-lg font-bold text-white mb-1">Aircraft Leasing</h3>
               <p className="text-sm text-gray-300 mb-3">Flexible terms, lower costs</p>
               <p className="text-xs text-blue-300">
                 Lease aircraft with 2-month deposits and fixed monthly payments. Perfect for expanding without large upfront investments.
@@ -262,7 +380,7 @@ export function Markets() {
               <ShoppingCart className="w-8 h-8 text-amber-400" />
             </div>
             <div className="flex-1">
-              <h3 className="text-lg font-bold text-white mb-1">Used Aircraft Market ★</h3>
+              <h3 className="text-lg font-bold text-white mb-1">Used Aircraft Market</h3>
               <p className="text-sm text-gray-300 mb-3">Buy & sell pre-owned aircraft</p>
               <p className="text-xs text-amber-300">
                 Trade pre-owned aircraft at dynamic market prices. Find great deals or sell your fleet for instant cash.
@@ -272,12 +390,45 @@ export function Markets() {
         </Card>
       </div>
 
+      {/* Delivery Times Info */}
+      <Card className="bg-[#0f1420] border-[#1a1f2e] p-4">
+        <div className="flex items-start gap-3">
+          <Truck className="w-5 h-5 text-cyan-400 mt-0.5 flex-shrink-0" />
+          <div>
+            <h4 className="text-sm font-bold text-cyan-300 mb-2">Delivery Times</h4>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[
+                { cat: 'Regional', times: DELIVERY_TIMES['regional'] },
+                { cat: 'Narrow-Body', times: DELIVERY_TIMES['narrow-body'] },
+                { cat: 'Wide-Body', times: DELIVERY_TIMES['wide-body'] },
+                { cat: 'Long-Haul', times: DELIVERY_TIMES['long-haul'] },
+              ].map(({ cat, times }) => (
+                <div key={cat} className="bg-[#0a0d14] border border-[#1a1f2e] rounded-lg p-2">
+                  <div className="text-xs font-semibold text-white mb-1">{cat}</div>
+                  <div className="space-y-0.5 text-[10px] text-gray-500">
+                    <div>New: <span className="text-blue-400">{times.new.min}–{times.new.max}d</span></div>
+                    <div>Used: <span className="text-amber-400">{times.used.min}–{times.used.max}d</span></div>
+                    <div>Lease: <span className="text-purple-400">{times.lease.min}–{times.lease.max}d</span></div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {isStarterBonusActive && (
+              <p className="text-[10px] text-emerald-400 mt-2 flex items-center gap-1">
+                <Gift className="w-3 h-3" />
+                Starter Bonus: First {STARTER_BONUS_LIMIT} aircraft are delivered instantly regardless of type!
+              </p>
+            )}
+          </div>
+        </div>
+      </Card>
+
       {/* Market Tabs */}
       <Tabs value={selectedTab} onValueChange={setSelectedTab}>
         <TabsList className="bg-[#0f1420] border border-[#1a1f2e]">
           <TabsTrigger value="new">New Aircraft</TabsTrigger>
-          <TabsTrigger value="leasing">Leasing ★</TabsTrigger>
-          <TabsTrigger value="used">Used Market ★</TabsTrigger>
+          <TabsTrigger value="leasing">Leasing</TabsTrigger>
+          <TabsTrigger value="used">Used Market</TabsTrigger>
         </TabsList>
 
         {/* New Aircraft */}
@@ -300,8 +451,126 @@ export function Markets() {
             </Tabs>
           </div>
 
+          {/* Advanced Filters */}
+          <div className="mb-4">
+            <button
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm transition-all ${
+                showFilters
+                  ? 'bg-cyan-500/10 border border-cyan-500/30 text-cyan-400'
+                  : 'bg-[#0f1420] border border-[#1a1f2e] text-gray-400 hover:text-white hover:border-[#2a2f3e]'
+              }`}
+              onClick={() => setShowFilters(!showFilters)}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              Advanced Filters
+              {hasActiveFilters && (
+                <span className="ml-1 px-1.5 py-0.5 rounded-full bg-cyan-500/20 text-[10px] font-bold text-cyan-400">
+                  ON
+                </span>
+              )}
+              {showFilters ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+
+            {showFilters && (
+              <Card className="mt-3 bg-[#0f1420] border-[#1a1f2e] p-5">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  {/* Range Filter */}
+                  <div>
+                    <div className="flex items-center gap-2 mb-2">
+                      <MapPin className="w-4 h-4 text-sky-400" />
+                      <span className="text-xs font-semibold text-sky-300 uppercase tracking-wider">Range (km)</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="number"
+                        placeholder={`${filterBounds.rangeMin.toLocaleString()}`}
+                        value={rangeMin}
+                        onChange={(e) => setRangeMin(e.target.value)}
+                        className="bg-[#0a0d14] border-[#1a1f2e] text-white placeholder:text-gray-600 text-sm"
+                      />
+                      <span className="text-gray-600 text-xs">—</span>
+                      <Input
+                        type="number"
+                        placeholder={`${filterBounds.rangeMax.toLocaleString()}`}
+                        value={rangeMax}
+                        onChange={(e) => setRangeMax(e.target.value)}
+                        className="bg-[#0a0d14] border-[#1a1f2e] text-white placeholder:text-gray-600 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Seats Filter */}
+                  <div>
+                    <div className="flex items-center gap-2 mb-2">
+                      <Users className="w-4 h-4 text-violet-400" />
+                      <span className="text-xs font-semibold text-violet-300 uppercase tracking-wider">Seats</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="number"
+                        placeholder={`${filterBounds.seatsMin}`}
+                        value={seatsMin}
+                        onChange={(e) => setSeatsMin(e.target.value)}
+                        className="bg-[#0a0d14] border-[#1a1f2e] text-white placeholder:text-gray-600 text-sm"
+                      />
+                      <span className="text-gray-600 text-xs">—</span>
+                      <Input
+                        type="number"
+                        placeholder={`${filterBounds.seatsMax}`}
+                        value={seatsMax}
+                        onChange={(e) => setSeatsMax(e.target.value)}
+                        className="bg-[#0a0d14] border-[#1a1f2e] text-white placeholder:text-gray-600 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Price Filter */}
+                  <div>
+                    <div className="flex items-center gap-2 mb-2">
+                      <DollarSign className="w-4 h-4 text-emerald-400" />
+                      <span className="text-xs font-semibold text-emerald-300 uppercase tracking-wider">Price (M$)</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="number"
+                        placeholder={`${(filterBounds.priceMin / 1_000_000).toFixed(0)}`}
+                        value={priceMin}
+                        onChange={(e) => setPriceMin(e.target.value)}
+                        className="bg-[#0a0d14] border-[#1a1f2e] text-white placeholder:text-gray-600 text-sm"
+                      />
+                      <span className="text-gray-600 text-xs">—</span>
+                      <Input
+                        type="number"
+                        placeholder={`${(filterBounds.priceMax / 1_000_000).toFixed(0)}`}
+                        value={priceMax}
+                        onChange={(e) => setPriceMax(e.target.value)}
+                        className="bg-[#0a0d14] border-[#1a1f2e] text-white placeholder:text-gray-600 text-sm"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Reset + Active Count */}
+                <div className="flex items-center justify-between mt-4 pt-3 border-t border-[#1a1f2e]">
+                  <span className="text-xs text-gray-500">
+                    Values: Range in km, Seats as number, Price in millions ($)
+                  </span>
+                  {hasActiveFilters && (
+                    <button
+                      onClick={resetFilters}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/15 border border-red-500/20 transition-all"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset Filters
+                    </button>
+                  )}
+                </div>
+              </Card>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-            {(marketAircraft.length ? marketAircraft : aircraftDatabase)
+            {applyAdvancedFilters(aircraftDatabase)
               .filter((aircraft) => {
                 if (aircraftFilter === 'all') return true;
                 if (aircraftFilter === 'cargo') return aircraft.aircraftType === 'cargo';
@@ -355,7 +624,7 @@ export function Markets() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-            {aircraftDatabase
+            {applyAdvancedFilters(aircraftDatabase)
               .filter((aircraft) => {
                 if (aircraftFilter === 'all') return true;
                 if (aircraftFilter === 'cargo') return aircraft.aircraftType === 'cargo';
@@ -375,28 +644,10 @@ export function Markets() {
 
         {/* Used Market */}
         <TabsContent value="used" className="space-y-4">
-          <Card className="bg-amber-500/10 border-amber-500/20 p-4 mb-4">
-            <div className="flex items-start gap-3">
-              <TrendingDown className="w-5 h-5 text-amber-400 mt-0.5" />
-              <div>
-                <h4 className="text-sm font-bold text-amber-300 mb-1">Market Pricing</h4>
-                <p className="text-xs text-amber-200">
-                  Prices fluctuate based on aircraft condition, age, and market demand. Better condition = higher price.
-                </p>
-              </div>
-            </div>
-          </Card>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-            {usedAircraft.map((aircraft) => (
-              <AircraftMarketCard 
-                key={aircraft.id} 
-                aircraft={aircraft} 
-                type="used"
-                onPurchase={() => handlePurchase(aircraft, 'used')} 
-              />
-            ))}
-          </div>
+          <UsedMarketTab
+            legacyListings={usedAircraft}
+            onPurchase={(aircraft) => handlePurchase(aircraft, 'used')}
+          />
         </TabsContent>
       </Tabs>
 

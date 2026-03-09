@@ -53,13 +53,31 @@
 }
 
 .leaflet-popup-content {
-  margin: 16px;
+  margin: 0;
   font-size: 14px;
 }
 
 .leaflet-popup-tip {
   background: #1a1f2e;
   border: 1px solid #2a2f3e;
+}
+
+/* Hide default popup tip for custom popups — the component draws its own arrow */
+.custom-popup .leaflet-popup-content-wrapper {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+}
+
+.custom-popup .leaflet-popup-tip-container {
+  display: none;
+}
+
+.custom-popup .leaflet-popup-content {
+  margin: 0;
+  padding: 0;
 }
 
 .leaflet-control-zoom a {

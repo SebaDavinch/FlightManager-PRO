@@ -1,0 +1,282 @@
+[
+  {
+    "city": "Antwerp",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/antwerp.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Ghent",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/ghent.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "The Hague",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/the_hague.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Utrecht",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/utrecht.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Hannover",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/hannover.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Nuremberg",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/nuremberg.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Graz",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/graz.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Lausanne",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/lausanne.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Strasbourg",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/strasbourg.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Nantes",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/nantes.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Montpellier",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/montpellier.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Lille",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/lille.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Bristol",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/bristol.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Leeds",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/leeds.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Cardiff",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/cardiff.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Belfast",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/belfast.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Bologna",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/bologna.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Genoa",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/genoa.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Bari",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/bari.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Catania",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/catania.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Verona",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/verona.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Granada",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/granada.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Bilbao",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/bilbao.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Palma de Mallorca",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/palma_de_mallorca.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Tenerife",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/tenerife.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Poznan",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/poznan.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Lodz",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/lodz.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Lublin",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/lublin.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Kosice",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/kosice.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Debrecen",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/debrecen.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Cluj-Napoca",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/cluj_napoca.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Timisoara",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/timisoara.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Plovdiv",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/plovdiv.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Varna",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/varna.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Constanta",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/constanta.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Skopje",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/skopje.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Podgorica",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/podgorica.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Pristina",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/pristina.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Crete",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/crete.jpg",
+    "hasUrl": false
+  },
+  {
+    "city": "Rhodes",
+    "country": "Europe",
+    "region": "Europe",
+    "filename": "europe/rhodes.jpg",
+    "hasUrl": false
+  }
+]

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -13,6 +13,17 @@ interface IntegrationSettingsModalProps {
   onOpenChange: (open: boolean) => void;
   provider: 'telegram' | 'discord';
   isConnected: boolean;
+  initialSettings?: {
+    botToken?: string;
+    chatId?: string;
+    webhookUrl?: string;
+    notifications?: {
+      flights?: boolean;
+      financial?: boolean;
+      maintenance?: boolean;
+      weather?: boolean;
+    };
+  };
   onSave: (settings: any) => void;
 }
 
@@ -21,6 +32,7 @@ export function IntegrationSettingsModal({
   onOpenChange,
   provider,
   isConnected,
+  initialSettings,
   onSave,
 }: IntegrationSettingsModalProps) {
   const [botToken, setBotToken] = useState('');
@@ -32,6 +44,17 @@ export function IntegrationSettingsModal({
   const [notifyFinancial, setNotifyFinancial] = useState(true);
   const [notifyMaintenance, setNotifyMaintenance] = useState(true);
   const [notifyWeather, setNotifyWeather] = useState(true);
+
+  useEffect(() => {
+    if (!open) return;
+    setBotToken(initialSettings?.botToken || '');
+    setChatId(initialSettings?.chatId || '');
+    setWebhookUrl(initialSettings?.webhookUrl || '');
+    setNotifyFlights(initialSettings?.notifications?.flights ?? true);
+    setNotifyFinancial(initialSettings?.notifications?.financial ?? true);
+    setNotifyMaintenance(initialSettings?.notifications?.maintenance ?? true);
+    setNotifyWeather(initialSettings?.notifications?.weather ?? true);
+  }, [open, provider, initialSettings]);
 
   const isTelegram = provider === 'telegram';
   const apiToken = isTelegram 

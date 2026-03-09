@@ -1,0 +1,331 @@
+[
+  {
+    "city": "New York",
+    "target_file": "new-york.jpg",
+    "status": "copied",
+    "source_file": "northamerica/new_york.jpg",
+    "note": null
+  },
+  {
+    "city": "Los Angeles",
+    "target_file": "los-angeles.jpg",
+    "status": "copied",
+    "source_file": "northamerica/los_angeles.jpg",
+    "note": null
+  },
+  {
+    "city": "Chicago",
+    "target_file": "chicago.jpg",
+    "status": "copied",
+    "source_file": "northamerica/chicago.jpg",
+    "note": null
+  },
+  {
+    "city": "Dallas",
+    "target_file": "dallas.jpg",
+    "status": "copied",
+    "source_file": "northamerica/dallas.jpg",
+    "note": null
+  },
+  {
+    "city": "Atlanta",
+    "target_file": "atlanta.jpg",
+    "status": "copied",
+    "source_file": "northamerica/atlanta.jpg",
+    "note": null
+  },
+  {
+    "city": "Miami",
+    "target_file": "miami.jpg",
+    "status": "copied",
+    "source_file": "northamerica/miami.jpg",
+    "note": null
+  },
+  {
+    "city": "Toronto",
+    "target_file": "toronto.jpg",
+    "status": "copied",
+    "source_file": "northamerica/toronto.jpg",
+    "note": null
+  },
+  {
+    "city": "Vancouver",
+    "target_file": "vancouver.jpg",
+    "status": "copied",
+    "source_file": "northamerica/vancouver.jpg",
+    "note": null
+  },
+  {
+    "city": "Mexico City",
+    "target_file": "mexico-city.jpg",
+    "status": "copied",
+    "source_file": "northamerica/mexico_city.jpg",
+    "note": null
+  },
+  {
+    "city": "London",
+    "target_file": "london.jpg",
+    "status": "copied",
+    "source_file": "europe/london.jpg",
+    "note": null
+  },
+  {
+    "city": "Paris",
+    "target_file": "paris.jpg",
+    "status": "copied",
+    "source_file": "europe/paris.jpg",
+    "note": null
+  },
+  {
+    "city": "Frankfurt",
+    "target_file": "frankfurt.jpg",
+    "status": "copied",
+    "source_file": "europe/frankfurt.jpg",
+    "note": null
+  },
+  {
+    "city": "Amsterdam",
+    "target_file": "amsterdam.jpg",
+    "status": "copied",
+    "source_file": "europe/amsterdam.jpg",
+    "note": null
+  },
+  {
+    "city": "Madrid",
+    "target_file": "madrid.jpg",
+    "status": "copied",
+    "source_file": "europe/madrid.jpg",
+    "note": null
+  },
+  {
+    "city": "Barcelona",
+    "target_file": "barcelona.jpg",
+    "status": "copied",
+    "source_file": "europe/barcelona.jpg",
+    "note": null
+  },
+  {
+    "city": "Rome",
+    "target_file": "rome.jpg",
+    "status": "copied",
+    "source_file": "europe/rome.jpg",
+    "note": null
+  },
+  {
+    "city": "Milan",
+    "target_file": "milan.jpg",
+    "status": "copied",
+    "source_file": "europe/milan.jpg",
+    "note": null
+  },
+  {
+    "city": "Moscow",
+    "target_file": "moscow.jpg",
+    "status": "copied",
+    "source_file": "russia/moscow.jpg",
+    "note": null
+  },
+  {
+    "city": "St. Petersburg",
+    "target_file": "st-petersburg.jpg",
+    "status": "copied",
+    "source_file": "russia/st_petersburg.jpg",
+    "note": null
+  },
+  {
+    "city": "Novosibirsk",
+    "target_file": "novosibirsk.jpg",
+    "status": "copied",
+    "source_file": "russia/novosibirsk.jpg",
+    "note": null
+  },
+  {
+    "city": "Istanbul",
+    "target_file": "istanbul.jpg",
+    "status": "copied",
+    "source_file": "europe/istanbul.jpg",
+    "note": null
+  },
+  {
+    "city": "Dubai",
+    "target_file": "dubai.jpg",
+    "status": "copied",
+    "source_file": "middleeast/dubai.jpg",
+    "note": null
+  },
+  {
+    "city": "Tokyo",
+    "target_file": "tokyo.jpg",
+    "status": "copied",
+    "source_file": "asia/tokyo.jpg",
+    "note": null
+  },
+  {
+    "city": "Seoul",
+    "target_file": "seoul.jpg",
+    "status": "copied",
+    "source_file": "asia/seoul.jpg",
+    "note": null
+  },
+  {
+    "city": "Singapore",
+    "target_file": "singapore.jpg",
+    "status": "copied",
+    "source_file": "asia/singapore.jpg",
+    "note": null
+  },
+  {
+    "city": "Hong Kong",
+    "target_file": "hong-kong.jpg",
+    "status": "copied",
+    "source_file": "asia/hong_kong.jpg",
+    "note": null
+  },
+  {
+    "city": "Beijing",
+    "target_file": "beijing.jpg",
+    "status": "copied",
+    "source_file": "asia/beijing.jpg",
+    "note": null
+  },
+  {
+    "city": "Shanghai",
+    "target_file": "shanghai.jpg",
+    "status": "copied",
+    "source_file": "asia/shanghai.jpg",
+    "note": null
+  },
+  {
+    "city": "Bangkok",
+    "target_file": "bangkok.jpg",
+    "status": "copied",
+    "source_file": "asia/bangkok.jpg",
+    "note": null
+  },
+  {
+    "city": "Kuala Lumpur",
+    "target_file": "kuala-lumpur.jpg",
+    "status": "copied",
+    "source_file": "asia/kuala_lumpur.jpg",
+    "note": null
+  },
+  {
+    "city": "New Delhi",
+    "target_file": "new-delhi.jpg",
+    "status": "copied",
+    "source_file": "asia/new_delhi.jpg",
+    "note": null
+  },
+  {
+    "city": "Mumbai",
+    "target_file": "mumbai.jpg",
+    "status": "copied",
+    "source_file": "asia/mumbai.jpg",
+    "note": null
+  },
+  {
+    "city": "Sydney",
+    "target_file": "sydney.jpg",
+    "status": "copied",
+    "source_file": "oceania/sydney.jpg",
+    "note": null
+  },
+  {
+    "city": "Melbourne",
+    "target_file": "melbourne.jpg",
+    "status": "copied",
+    "source_file": "oceania/melbourne.jpg",
+    "note": null
+  },
+  {
+    "city": "Auckland",
+    "target_file": "auckland.jpg",
+    "status": "copied",
+    "source_file": "oceania/auckland.jpg",
+    "note": null
+  },
+  {
+    "city": "São Paulo",
+    "target_file": "sao-paulo.jpg",
+    "status": "copied",
+    "source_file": "southamerica/s_o_paulo.jpg",
+    "note": null
+  },
+  {
+    "city": "Rio de Janeiro",
+    "target_file": "rio-de-janeiro.jpg",
+    "status": "copied",
+    "source_file": "southamerica/rio_de_janeiro.jpg",
+    "note": null
+  },
+  {
+    "city": "Buenos Aires",
+    "target_file": "buenos-aires.jpg",
+    "status": "copied",
+    "source_file": "southamerica/buenos_aires.jpg",
+    "note": null
+  },
+  {
+    "city": "Bogotá",
+    "target_file": "bogota.jpg",
+    "status": "copied",
+    "source_file": "southamerica/bogot.jpg",
+    "note": null
+  },
+  {
+    "city": "Lima",
+    "target_file": "lima.jpg",
+    "status": "copied",
+    "source_file": "southamerica/lima.jpg",
+    "note": null
+  },
+  {
+    "city": "Santiago",
+    "target_file": "santiago.jpg",
+    "status": "copied",
+    "source_file": "southamerica/santiago.jpg",
+    "note": null
+  },
+  {
+    "city": "Johannesburg",
+    "target_file": "johannesburg.jpg",
+    "status": "copied",
+    "source_file": "africa/johannesburg.jpg",
+    "note": null
+  },
+  {
+    "city": "Cape Town",
+    "target_file": "cape-town.jpg",
+    "status": "copied",
+    "source_file": "africa/cape_town.jpg",
+    "note": null
+  },
+  {
+    "city": "Cairo",
+    "target_file": "cairo.jpg",
+    "status": "copied",
+    "source_file": "africa/cairo.jpg",
+    "note": null
+  },
+  {
+    "city": "Addis Ababa",
+    "target_file": "addis-ababa.jpg",
+    "status": "copied",
+    "source_file": "africa/addis_ababa.jpg",
+    "note": null
+  },
+  {
+    "city": "Nairobi",
+    "target_file": "nairobi.jpg",
+    "status": "copied",
+    "source_file": "africa/nairobi.jpg",
+    "note": null
+  },
+  {
+    "city": "Lagos",
+    "target_file": "lagos.jpg",
+    "status": "copied",
+    "source_file": "africa/lagos.jpg",
+    "note": null
+  }
+]

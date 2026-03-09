@@ -1,3 +1,4 @@
+import { FinancesHelp } from "../components/GameHelpTooltip";
 import { Card } from "../components/ui/card";
 import { useGame } from "../contexts/GameContext";
 import { TrendingUp, TrendingDown, DollarSign, Calendar, Plane, Users, Coffee, Monitor } from "lucide-react";
@@ -6,29 +7,52 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 export function Finances() {
   const { gameState } = useGame();
 
-  const monthlyData = [
-    { month: 'Jan', revenue: 4200000, expenses: 3800000, profit: 400000 },
-    { month: 'Feb', revenue: 4500000, expenses: 3850000, profit: 650000 },
-    { month: 'Mar', revenue: 4800000, expenses: 3900000, profit: 900000 },
-    { month: 'Apr', revenue: 5100000, expenses: 3950000, profit: 1150000 },
-    { month: 'May', revenue: 5400000, expenses: 4000000, profit: 1400000 },
-    { month: 'Jun', revenue: 5700000, expenses: 4100000, profit: 1600000 },
-  ];
+  const fuelHistory = gameState.fuelConsumptionHistory || [];
+  const recentFuel = fuelHistory.slice(-6);
+  const dailyFuelMarketCost = gameState.fuelReserves?.dailyFuelCostMarket || 0;
+  const effectiveDailyExpenses = gameState.dailyExpenses + dailyFuelMarketCost;
 
+  const monthlyData = recentFuel.length
+    ? recentFuel.map((entry, index) => {
+        const revenue = gameState.dailyProfit * 30;
+        const expenses = (gameState.dailyExpenses + (entry.costMarket || 0)) * 30;
+        return {
+          month: entry.day || `P${index + 1}`,
+          revenue,
+          expenses,
+          profit: revenue - expenses,
+        };
+      })
+    : [
+        { month: 'Jan', revenue: 4200000, expenses: 3800000, profit: 400000 },
+        { month: 'Feb', revenue: 4500000, expenses: 3850000, profit: 650000 },
+        { month: 'Mar', revenue: 4800000, expenses: 3900000, profit: 900000 },
+        { month: 'Apr', revenue: 5100000, expenses: 3950000, profit: 1150000 },
+        { month: 'May', revenue: 5400000, expenses: 4000000, profit: 1400000 },
+        { month: 'Jun', revenue: 5700000, expenses: 4100000, profit: 1600000 },
+      ];
+
+  const nonFuelExpenses = Math.max(0, gameState.dailyExpenses);
   const expenseBreakdown = [
-    { category: 'Fuel', amount: 180000, percentage: 46 },
-    { category: 'Staff', amount: 95000, percentage: 24 },
-    { category: 'Maintenance', amount: 65000, percentage: 17 },
-    { category: 'Airport Fees', amount: 35000, percentage: 9 },
-    { category: 'Insurance', amount: 14683, percentage: 4 },
-  ];
+    { category: 'Fuel', amount: Math.round(dailyFuelMarketCost) },
+    { category: 'Staff', amount: Math.round(nonFuelExpenses * 0.42) },
+    { category: 'Maintenance', amount: Math.round(nonFuelExpenses * 0.28) },
+    { category: 'Airport Fees', amount: Math.round(nonFuelExpenses * 0.18) },
+    { category: 'Insurance', amount: Math.round(nonFuelExpenses * 0.12) },
+  ].map((item) => ({
+    ...item,
+    percentage: effectiveDailyExpenses > 0 ? Math.max(1, Math.round((item.amount / effectiveDailyExpenses) * 100)) : 0,
+  }));
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold text-white">Financial Overview</h1>
-        <p className="text-gray-400 mt-1">Monitor your airline's financial performance and projections</p>
+      <div className="flex items-center gap-2">
+        <div>
+          <h1 className="text-3xl font-bold text-white">Financial Overview</h1>
+          <p className="text-gray-400 mt-1">Monitor your airline's financial performance and projections</p>
+        </div>
+        <FinancesHelp />
       </div>
 
       {/* Financial Summary */}
@@ -59,7 +83,7 @@ export function Finances() {
             </div>
           </div>
           <div>
-            <p className="text-sm text-gray-400 mb-1">Monthly Revenue</p>
+            <p className="text-sm text-gray-400 mb-1">Monthly Operating Profit</p>
             <p className="text-2xl font-bold text-white">
               ${(gameState.dailyProfit * 30 / 1000000).toFixed(2)}M
             </p>
@@ -78,7 +102,7 @@ export function Finances() {
           <div>
             <p className="text-sm text-gray-400 mb-1">Monthly Expenses</p>
             <p className="text-2xl font-bold text-white">
-              ${(gameState.dailyExpenses * 30 / 1000000).toFixed(2)}M
+              ${(effectiveDailyExpenses * 30 / 1000000).toFixed(2)}M
             </p>
             <p className="text-xs text-gray-400 mt-2">
               Average operational costs
@@ -95,7 +119,7 @@ export function Finances() {
           <div>
             <p className="text-sm text-gray-400 mb-1">Net Profit</p>
             <p className="text-2xl font-bold text-cyan-400">
-              ${((gameState.dailyProfit - gameState.dailyExpenses) * 30 / 1000000).toFixed(2)}M
+              ${((gameState.dailyProfit - effectiveDailyExpenses) * 30 / 1000000).toFixed(2)}M
             </p>
             <p className="text-xs text-gray-400 mt-2">
               This month's projection
@@ -106,9 +130,9 @@ export function Finances() {
 
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Revenue Trend */}
+        {/* Profit Trend */}
         <Card className="bg-[#0f1420] border-[#1a1f2e] p-6">
-          <h3 className="text-lg font-bold text-white mb-6">Revenue & Profit Trend</h3>
+          <h3 className="text-lg font-bold text-white mb-6">Operating Profit & Net Profit Trend</h3>
           <ResponsiveContainer width="100%" height={300}>
             <LineChart data={monthlyData}>
               <CartesianGrid strokeDasharray="3 3" stroke="#1a1f2e" />
@@ -140,7 +164,7 @@ export function Finances() {
           <div className="grid grid-cols-2 gap-4 mt-4">
             <div className="flex items-center gap-2">
               <div className="w-3 h-3 rounded-full bg-blue-500" />
-              <span className="text-sm text-gray-400">Revenue</span>
+              <span className="text-sm text-gray-400">Operating Profit</span>
             </div>
             <div className="flex items-center gap-2">
               <div className="w-3 h-3 rounded-full bg-green-500" />
@@ -170,7 +194,7 @@ export function Finances() {
           <div className="mt-4">
             <div className="text-sm text-gray-400">Total Daily Expenses</div>
             <div className="text-xl font-bold text-red-400">
-              ${gameState.dailyExpenses.toLocaleString()}
+              ${effectiveDailyExpenses.toLocaleString()}
             </div>
           </div>
         </Card>
@@ -255,7 +279,7 @@ export function Finances() {
         <h3 className="text-lg font-bold text-white mb-4">Financial Projections</h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-[#0f1420]/50 rounded-lg p-4">
-            <div className="text-sm text-gray-400 mb-2">Projected Annual Revenue</div>
+            <div className="text-sm text-gray-400 mb-2">Projected Annual Operating Profit</div>
             <div className="text-2xl font-bold text-purple-400">
               ${((gameState.dailyProfit * 365) / 1000000).toFixed(1)}M
             </div>

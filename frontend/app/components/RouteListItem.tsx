@@ -1,8 +1,16 @@
-import { motion } from 'motion/react';
-import { Plane, DollarSign, Users, TrendingUp } from 'lucide-react';
+import { Plane, DollarSign, Users, TrendingUp, Handshake } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { RouteDisplay } from './RouteDisplay';
+
+interface AllianceBonusInfo {
+  totalBonusPct: number;
+  memberHubCode: string | null;
+  memberHubAirline: string | null;
+  codeshareBonusPct: number;
+  codeshareEnabled: boolean;
+  allianceName: string;
+}
 
 interface RouteListItemProps {
   route: {
@@ -43,9 +51,10 @@ interface RouteListItemProps {
   };
   onViewDetails: () => void;
   onOptimize: () => void;
+  allianceBonus?: AllianceBonusInfo;
 }
 
-export function RouteListItem({ route, fromAirport, toAirport, onViewDetails, onOptimize }: RouteListItemProps) {
+export function RouteListItem({ route, fromAirport, toAirport, onViewDetails, onOptimize, allianceBonus }: RouteListItemProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
@@ -85,6 +94,13 @@ export function RouteListItem({ route, fromAirport, toAirport, onViewDetails, on
               <div className="text-xs text-gray-400">Daily Profit</div>
               <div className="text-lg font-bold text-green-500">+${route.dailyProfit.toLocaleString()}</div>
             </div>
+
+            {allianceBonus && allianceBonus.totalBonusPct > 0 && (
+              <Badge className="bg-amber-500/15 text-amber-400 border-amber-500/30 border gap-1 text-[10px] px-2 py-0.5" title={`${allianceBonus.allianceName}: +${allianceBonus.totalBonusPct}% via ${allianceBonus.memberHubAirline} (${allianceBonus.memberHubCode})`}>
+                <Handshake className="w-3 h-3" />
+                +{allianceBonus.totalBonusPct}%
+              </Badge>
+            )}
 
             <Badge 
               className={`${

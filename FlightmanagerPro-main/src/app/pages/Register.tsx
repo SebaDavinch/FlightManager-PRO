@@ -1,39 +1,50 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router';
+import { useTranslation } from '../hooks/useTranslation';
 import { useAvailabilityCheck } from '../hooks/useAvailabilityCheck';
 import { useGame } from '../contexts/GameContext';
-import { servers as fallbackServers } from '../data/servers';
-import type { Airport } from '../components/AirportMap';
+import { servers } from '../data/servers';
+import { airports, Airport } from '../data/airports';
 import { Card } from '../components/ui/card';
 import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { Label } from '../components/ui/label';
+import { Badge } from '../components/ui/badge';
 import { toast } from 'sonner';
-import { 
-  User, 
-  Mail, 
-  Lock, 
-  Check, 
-  Plane, 
-  Building2, 
-  Upload, 
+import {
+  Home,
+  User,
+  Mail,
+  Lock,
+  Check,
+  X,
+  Loader2,
+  Server,
+  Plane,
+  Building2,
+  Upload,
+  Search,
+  ChevronLeft,
+  ChevronRight,
   ArrowRight,
   ArrowLeft,
   Globe,
   Users,
   TrendingUp,
-  Zap
+  Zap,
 } from 'lucide-react';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { LanguageToggle } from '../components/LanguageToggle';
 import { Footer } from '../components/Footer';
-import { AirportMap } from '../components/AirportMap';
 import { DiscordIcon } from '../components/icons/DiscordIcon';
 import { TelegramIcon } from '../components/icons/TelegramIcon';
+import { AirportMap } from '../components/AirportMap';
 
 export function Register() {
   const navigate = useNavigate();
-  const { login } = useGame();
+  const { t } = useTranslation();
+  const { login, authenticate } = useGame();
   const [step, setStep] = useState(1);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   
   // Step 1: Account
   const [email, setEmail] = useState('');
@@ -47,9 +58,6 @@ export function Register() {
   
   // Step 2: Server
   const [selectedServer, setSelectedServer] = useState<string | null>(null);
-  const [serversList, setServersList] = useState<any[]>(fallbackServers || []);
-  const [serversLoading, setServersLoading] = useState(false);
-  const [serversError, setServersError] = useState<string | null>(null);
   
   // Step 3: Airline
   const [airlineName, setAirlineName] = useState('');
@@ -92,19 +100,23 @@ export function Register() {
       toast.error('Password must be at least 6 characters');
       return;
     }
-    if (emailCheck.status === 'checking' || nicknameCheck.status === 'checking') {
-      toast.error('Please wait for availability checks to complete');
-      return;
-    }
-    if (emailCheck.status === 'unavailable') {
-      toast.error('This email is already registered');
-      return;
-    }
-    if (nicknameCheck.status === 'unavailable') {
-      toast.error('This nickname is already taken');
-      return;
-    }
     setStep(2);
+  };
+
+  const handleOAuthRegister = (provider: 'discord' | 'telegram') => {
+    // Mock OAuth registration
+    toast.info(`Redirecting to ${provider.charAt(0).toUpperCase() + provider.slice(1)}...`);
+    
+    // Simulate OAuth success - skip to server selection step
+    setTimeout(() => {
+      const generatedNickname = `${provider}_user_${Math.random().toString(36).substring(2, 8)}`;
+      setEmail(`${provider}@user.com`);
+      setNickname(generatedNickname);
+      setPassword('oauth-generated');
+      setConfirmPassword('oauth-generated');
+      toast.success(`Connected via ${provider.charAt(0).toUpperCase() + provider.slice(1)}!`);
+      setStep(2);
+    }, 1500);
   };
 
   const handleStep2Next = () => {
@@ -114,46 +126,6 @@ export function Register() {
     }
     setStep(3);
   };
-
-  useEffect(() => {
-    let mounted = true;
-    const load = async () => {
-      setServersLoading(true);
-      setServersError(null);
-      try {
-        const r = await fetch('/api/pb/worlds');
-        if (!r.ok) throw new Error(`Status ${r.status}`);
-        const data = await r.json();
-        // Accept either { items: [...] } or an array
-        const items = Array.isArray(data) ? data : data.items || data.worlds || [];
-        if (mounted) {
-          // Map worlds into server-like shape expected by UI, preserving fields when present
-          const mapped = items.map((w: any) => ({
-            id: w.id || w._id || w.name,
-            name: w.name || w.title || w.id,
-            status: w.status || (w.online ? 'online' : 'offline') || 'online',
-            difficulty: w.difficulty || 'normal',
-            description: w.description || w.summary || '',
-            region: w.region || w.location || 'Global',
-            playerCount: w.playerCount ?? w.players ?? 0,
-            maxPlayers: w.maxPlayers ?? w.capacity ?? 9999,
-            currentYear: w.currentYear ?? w.year ?? 2024,
-            tickIntervalMinutes: Number(w.tick_interval_minutes ?? w.tickIntervalMinutes ?? 30),
-            speed: w.speed ?? `${Number(w.tick_interval_minutes ?? w.tickIntervalMinutes ?? 30)} min/tick`,
-          }));
-          setServersList(mapped.length ? mapped : fallbackServers);
-        }
-      } catch (err: any) {
-        console.warn('Failed to load worlds from backend:', err);
-        setServersError(String(err?.message || err));
-        if (mounted) setServersList(fallbackServers);
-      } finally {
-        if (mounted) setServersLoading(false);
-      }
-    };
-    load();
-    return () => { mounted = false; };
-  }, []);
 
   const handleStep3Submit = () => {
     if (!airlineName || !iataCode || !icaoCode || !selectedAirport) {
@@ -168,90 +140,80 @@ export function Register() {
       toast.error('ICAO code must be exactly 3 characters');
       return;
     }
-    if (iataCheck.status === 'checking' || icaoCheck.status === 'checking') {
-      toast.error('Please wait for airline code availability checks');
-      return;
-    }
-    if (iataCheck.status === 'unavailable') {
-      toast.error('This IATA code is already in use');
-      return;
-    }
-    if (icaoCheck.status === 'unavailable') {
-      toast.error('This ICAO code is already in use');
-      return;
-    }
-    if (isSubmitting) {
-      return;
+    
+    // 1. Save account to accounts list
+    const savedAccountsStr = localStorage.getItem('accounts');
+    const accounts = savedAccountsStr ? JSON.parse(savedAccountsStr) : [];
+    
+    const existingAccount = accounts.find((acc: any) => acc.email === email);
+    if (!existingAccount) {
+      accounts.push({
+        email: email,
+        nickname: nickname,
+        password: password,
+        registeredDate: new Date().toISOString(),
+      });
+      localStorage.setItem('accounts', JSON.stringify(accounts));
     }
     
-    // Attempt to register with backend. On failure, fall back to localStorage.
-    (async () => {
-      setIsSubmitting(true);
-      const payload = {
-        email,
-        password,
-        nickname,
-        serverId: selectedServer,
-        airlineName,
-        iata_code: iataCode.toUpperCase(),
-        icao_code: icaoCode.toUpperCase(),
-        // send PB airport record id when available so backend can resolve
-        headquarters: selectedAirport?.id || selectedAirport?.code,
-        logo_url: logoPreview || null,
-      };
-      try {
-        // Try full registration endpoint that creates PB user/fm_user/airline
-        const r = await fetch('/api/register_full', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (r.ok) {
-          const data = await r.json();
-          const fmUser = data?.fm_user || data?.user || null;
-          const createdAirline = data?.airline || null;
-          if (fmUser) {
-            localStorage.setItem('currentUser', JSON.stringify({
-              id: fmUser.id,
-              email: fmUser.email,
-              nickname: fmUser.username || fmUser.nickname || nickname,
-              registeredDate: fmUser.created || new Date().toISOString(),
-            }));
-          }
-          if (createdAirline) {
-            localStorage.setItem('currentAirline', JSON.stringify(createdAirline));
-          }
-          localStorage.setItem('currentServer', selectedServer || '');
+    // 2. Save current user (authenticate)
+    const currentUserData = {
+      email: email,
+      nickname: nickname,
+      registeredDate: new Date().toISOString(),
+    };
+    localStorage.setItem('currentUser', JSON.stringify(currentUserData));
+    
+    const airlineData = {
+      name: airlineName,
+      iata: iataCode.toUpperCase(),
+      icao: icaoCode.toUpperCase(),
+      logo: logoPreview || '✈️',
+      hubAirport: selectedAirport.code,
+    };
 
-          login(selectedServer || '', {
-            name: createdAirline?.name || airlineName,
-            iata: createdAirline?.iata_code || iataCode.toUpperCase(),
-            icao: createdAirline?.icao_code || icaoCode.toUpperCase(),
-            logo: createdAirline?.logo_url || logoPreview || '✈️',
-            hubAirport:
-              createdAirline?.headquarters?.iata_code ||
-              createdAirline?.headquarters ||
-              selectedAirport?.code ||
-              'JFK',
-          });
+    // 3. Save registration data
+    const registrationData = {
+      email,
+      password,
+      serverId: selectedServer,
+      airline: airlineData,
+    };
+    
+    localStorage.setItem('registrationData', JSON.stringify(registrationData));
+    localStorage.setItem('isLoggedIn', 'true');
+    localStorage.setItem('userEmail', email);
+    
+    // 4. Add to savedAirlines list for quick login
+    const savedAirlinesStr = localStorage.getItem('savedAirlines');
+    const savedAirlines = savedAirlinesStr ? JSON.parse(savedAirlinesStr) : [];
+    
+    const newAirline = {
+      id: Date.now().toString(),
+      email: email,
+      serverId: selectedServer,
+      airline: {
+        ...airlineData,
+        logo: logoPreview || '✈️',
+      },
+    };
+    
+    // Check if airline already exists
+    const existingIndex = savedAirlines.findIndex((a: any) => a.email === email && a.serverId === selectedServer);
+    if (existingIndex >= 0) {
+      savedAirlines[existingIndex] = newAirline;
+    } else {
+      savedAirlines.push(newAirline);
+    }
+    
+    localStorage.setItem('savedAirlines', JSON.stringify(savedAirlines));
 
-          toast.success('Registration successful!');
-          navigate('/');
-          return;
-        }
-        const errorText = await r.text();
-        throw new Error(errorText || 'Register failed');
-      } catch (e) {
-        const message = e instanceof Error ? e.message : 'Registration failed';
-        toast.error(message);
-      } finally {
-        setIsSubmitting(false);
-      }
-    })();
-  };
+    // 5. Update React context state so ProtectedRoute and Landing see changes immediately
+    authenticate(email, password);        // → isAuthenticated = true, currentUser set
+    login(selectedServer!, airlineData);  // → isLoggedIn = true, gameState updated
 
-  const handleOAuthRegister = (provider: 'discord' | 'telegram') => {
-    toast.info(`${provider === 'discord' ? 'Discord' : 'Telegram'} OAuth is not configured yet`);
+    toast.success('Registration successful! Welcome to Flight Manager: PRO!');
+    navigate('/');
   };
 
   return (
@@ -260,6 +222,15 @@ export function Register() {
         {/* Header Logo */}
         <div className="text-center mb-8">
           <div className="flex items-center justify-center gap-3 mb-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigate('/landing')}
+              className="absolute left-6 top-6 text-gray-400 hover:text-white hover:bg-white/5 gap-1.5"
+            >
+              <Home className="w-4 h-4" />
+              Home
+            </Button>
             <div className="w-12 h-12 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-2xl flex items-center justify-center shadow-2xl shadow-cyan-500/30">
               <Plane className="w-6 h-6 text-white" />
             </div>
@@ -441,18 +412,8 @@ export function Register() {
               <p className="text-gray-400">Choose your game world</p>
             </div>
 
-            {serversLoading && (
-              <div className="text-center text-gray-400 mb-4">Loading servers...</div>
-            )}
-
-            {serversError && (
-              <div className="text-center text-amber-400 text-sm mb-4">
-                Failed to load servers from backend. Showing fallback list.
-              </div>
-            )}
-
             <div className="space-y-4 mb-8">
-              {serversList.map((server) => (
+              {servers.map((server) => (
                 <Card
                   key={server.id}
                   onClick={() => server.status !== 'full' && setSelectedServer(server.id)}
@@ -464,24 +425,35 @@ export function Register() {
                         : 'bg-[#1a1f2e] border-[#2a2f3e] hover:border-cyan-500/30'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-3 mb-1">
-                        <h3 className="text-lg font-bold text-white truncate">{server.name}</h3>
-                        <span
-                          className={`text-xs px-2 py-1 rounded-full border ${
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-3 mb-2">
+                        <h3 className="text-xl font-bold text-white">{server.name}</h3>
+                        <Badge
+                          className={
                             server.status === 'online'
-                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                              ? 'bg-green-500/20 text-green-400 border-green-500/50'
                               : server.status === 'full'
-                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
-                                : 'bg-gray-600/20 border-gray-500/40 text-gray-300'
-                          }`}
+                                ? 'bg-red-500/20 text-red-400 border-red-500/50'
+                                : 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50'
+                          }
                         >
-                          {String(server.status || 'online').toUpperCase()}
-                        </span>
+                          {server.status === 'online' ? 'Online' : server.status === 'full' ? 'Full' : 'Maintenance'}
+                        </Badge>
+                        <Badge
+                          className={
+                            server.difficulty === 'easy'
+                              ? 'bg-green-500/20 text-green-400 border-green-500/50'
+                              : server.difficulty === 'hard'
+                                ? 'bg-red-500/20 text-red-400 border-red-500/50'
+                                : 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50'
+                          }
+                        >
+                          {server.difficulty.toUpperCase()}
+                        </Badge>
                       </div>
-                      <p className="text-sm text-gray-400 mb-4">{server.description || 'No description available'}</p>
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <p className="text-gray-400 text-sm mb-4">{server.description}</p>
+                      <div className="grid grid-cols-4 gap-4">
                         <div>
                           <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
                             <Globe className="w-3 h-3" />
@@ -508,14 +480,14 @@ export function Register() {
                         <div>
                           <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
                             <Zap className="w-3 h-3" />
-                            Tick interval
+                            Speed
                           </div>
-                          <div className="text-sm text-white font-medium">{server.tickIntervalMinutes} min</div>
+                          <div className="text-sm text-white font-medium">{server.speed}</div>
                         </div>
                       </div>
                     </div>
                     {selectedServer === server.id && (
-                      <div className="ml-2">
+                      <div className="ml-4">
                         <div className="w-6 h-6 rounded-full bg-cyan-500 flex items-center justify-center">
                           <Check className="w-4 h-4 text-white" />
                         </div>
@@ -692,7 +664,7 @@ export function Register() {
                         {iataCode} / {icaoCode}
                       </div>
                       <div className="text-xs text-cyan-400">
-                        {serversList.find(s => s.id === selectedServer)?.name} • {serversList.find(s => s.id === selectedServer)?.currentYear}
+                        {servers.find(s => s.id === selectedServer)?.name} • {servers.find(s => s.id === selectedServer)?.currentYear}
                       </div>
                     </div>
                   </div>
@@ -710,10 +682,9 @@ export function Register() {
                 </Button>
                 <Button
                   onClick={handleStep3Submit}
-                  disabled={isSubmitting}
                   className="flex-1 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700"
                 >
-                  {isSubmitting ? 'Creating...' : 'Create Airline'}
+                  Create Airline
                   <Check className="w-5 h-5 ml-2" />
                 </Button>
               </div>
@@ -726,13 +697,9 @@ export function Register() {
       </div>
 
       {/* Theme Toggle */}
-      <div className="absolute top-6 right-6">
-        <ThemeToggle />
-      </div>
-
-      {/* Language Toggle */}
-      <div className="absolute top-6 left-6">
+      <div className="absolute top-6 right-6 flex items-center gap-2">
         <LanguageToggle />
+        <ThemeToggle />
       </div>
     </div>
   );

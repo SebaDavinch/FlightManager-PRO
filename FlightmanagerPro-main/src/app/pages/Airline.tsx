@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState, useMemo } from "react";
 import { useNavigate } from "react-router";
 import { Card } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -6,26 +6,31 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { LogoPicker } from "../components/LogoPicker";
 import { useGame } from "../contexts/GameContext";
-import { Building2, Plane, Globe2, Award, Armchair, Trash2, UtensilsCrossed, Plus, Edit, Trophy, Calendar, Clock, TrendingUp, UserCheck } from "lucide-react";
+import { Building2, Plane, Globe2, Award, Armchair, Trash2, UtensilsCrossed, Plus, Edit, Trophy, Calendar, Clock, TrendingUp, UserCheck, Package, Fuel, ArrowDown, ArrowUp, Minus, AlertTriangle, Droplets } from "lucide-react";
 import { toast } from "sonner";
 import { InFlightServiceModal } from "../components/InFlightServiceModal";
-import { IFSProfile, mealOptions } from "../data/gameData";
+import { CargoManagementModal } from "../components/CargoManagementModal";
+import { IFSProfile, mealOptions, getFuelDepotCapacity } from "../data/gameData";
 import { useLanguage } from "../contexts/LanguageContext";
 import { airports } from "../data/airports";
 import { getCountryFlag } from "../utils/countryFlags";
 import { Coffee, Wine } from "lucide-react";
+import { Badge } from "../components/ui/badge";
+import { alliances as defaultAlliances, Alliance } from "../data/gameData";
+import { Handshake, Shield } from "lucide-react";
+import { getFuelDepotDiscount, getPriceTrendColor, getVolatilityDescription } from "../utils/fuelPriceSystem";
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 
 export function Airline() {
   const navigate = useNavigate();
-  const { gameState, updateGameState, ifsProfiles, saveIFSProfile, deleteIFSProfile } = useGame();
+  const { gameState, updateGameState, ifsProfiles, saveIFSProfile, deleteIFSProfile, fuelPriceData, buyFuel } = useGame();
   const { t } = useLanguage();
   const [isEditing, setIsEditing] = useState(false);
   const [isIFSModalOpen, setIsIFSModalOpen] = useState(false);
+  const [isCargoModalOpen, setIsCargoModalOpen] = useState(false);
   const [editingIFSProfile, setEditingIFSProfile] = useState<IFSProfile | undefined>(undefined);
-  const [isSaving, setIsSaving] = useState(false);
-  const [pendingLogoFile, setPendingLogoFile] = useState<File | null>(null);
-  const [remoteSeatConfigs, setRemoteSeatConfigs] = useState<any[]>([]);
-  const [remoteIfsProfiles, setRemoteIfsProfiles] = useState<any[]>([]);
+  const [fuelPurchaseAmount, setFuelPurchaseAmount] = useState(10000);
+  const [fuelChartRange, setFuelChartRange] = useState<'all' | '30' | '60'>('all');
   const [formData, setFormData] = useState({
     name: gameState?.airline?.name || '',
     iata: gameState?.airline?.iata || '',
@@ -42,126 +47,19 @@ export function Airline() {
     );
   }
 
-  // Check if logo is image-like string or emoji/SVG
-  const isImageLogo = !!formData.logo && (
-    formData.logo.startsWith('data:image') ||
-    formData.logo.startsWith('/static/') ||
-    formData.logo.startsWith('http://') ||
-    formData.logo.startsWith('https://')
-  );
+  // Check if logo is base64 image or emoji
+  const isBase64Logo = formData.logo && (formData.logo.startsWith('data:image') || formData.logo.length > 10);
   const displayLogo = !formData.logo || formData.logo === '' ? '✈️' : formData.logo;
 
-  const handleSave = async () => {
-    if (!formData.name.trim()) {
-      toast.error('Airline name is required');
-      return;
-    }
-
-    const normalizedIata = formData.iata.trim().toUpperCase();
-    const normalizedIcao = formData.icao.trim().toUpperCase();
-    if (!/^[A-Z0-9]{2}$/.test(normalizedIata)) {
-      toast.error('IATA must be exactly 2 letters or digits');
-      return;
-    }
-    if (!/^[A-Z0-9]{3}$/.test(normalizedIcao)) {
-      toast.error('ICAO must be exactly 3 letters or digits');
-      return;
-    }
-
-    const currentAirlineRaw = localStorage.getItem('currentAirline');
-    const currentAirline = currentAirlineRaw ? JSON.parse(currentAirlineRaw) : null;
-    const airlineId = currentAirline?.id || gameState.airline?.id;
-    if (!airlineId) {
-      toast.error('Current airline is not selected');
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      let resolvedLogo = formData.logo;
-
-      if (pendingLogoFile) {
-        const uploadData = new FormData();
-        uploadData.append('airline_name', formData.name.trim());
-        uploadData.append('file', pendingLogoFile);
-        const uploadResp = await fetch('/api/upload/airline_logo', {
-          method: 'POST',
-          body: uploadData,
-        });
-        if (!uploadResp.ok) {
-          const err = await uploadResp.text();
-          throw new Error(err || `Logo upload failed (${uploadResp.status})`);
-        }
-        const uploadJson = await uploadResp.json();
-        if (uploadJson?.path) {
-          resolvedLogo = String(uploadJson.path);
-        }
-      }
-
-      const patchPayload = {
-        name: formData.name.trim(),
-        iata_code: normalizedIata,
-        icao_code: normalizedIcao,
-        logo_url: resolvedLogo,
-      };
-
-      const saveResp = await fetch(`/api/airlines/${encodeURIComponent(String(airlineId))}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patchPayload),
-      });
-
-      if (!saveResp.ok) {
-        const err = await saveResp.text();
-        throw new Error(err || `Failed to save airline (${saveResp.status})`);
-      }
-
-      const updatedAirline = await saveResp.json();
-      const logoForUi = updatedAirline?.logo_url || resolvedLogo;
-
-      const nextCurrentAirline = {
-        ...(currentAirline || {}),
-        ...updatedAirline,
-        id: updatedAirline?.id || airlineId,
-        name: updatedAirline?.name || patchPayload.name,
-        iata_code: updatedAirline?.iata_code || patchPayload.iata_code,
-        icao_code: updatedAirline?.icao_code || patchPayload.icao_code,
-        logo_url: logoForUi,
-        iata: updatedAirline?.iata_code || patchPayload.iata_code,
-        icao: updatedAirline?.icao_code || patchPayload.icao_code,
-        logo: logoForUi,
-      };
-
-      localStorage.setItem('currentAirline', JSON.stringify(nextCurrentAirline));
-
-      updateGameState({
-        airline: {
-          ...gameState.airline,
-          id: nextCurrentAirline.id,
-          name: nextCurrentAirline.name,
-          iata: nextCurrentAirline.iata_code,
-          icao: nextCurrentAirline.icao_code,
-          logo: logoForUi,
-        },
-      });
-
-      setFormData((prev) => ({
-        ...prev,
-        name: nextCurrentAirline.name,
-        iata: nextCurrentAirline.iata_code,
-        icao: nextCurrentAirline.icao_code,
-        logo: logoForUi,
-      }));
-      setPendingLogoFile(null);
-      setIsEditing(false);
-      toast.success("Airline details updated successfully!");
-    } catch (error: any) {
-      toast.error('Failed to update airline details', {
-        description: String(error?.message || error),
-      });
-    } finally {
-      setIsSaving(false);
-    }
+  const handleSave = () => {
+    updateGameState({
+      airline: {
+        ...gameState.airline,
+        ...formData,
+      },
+    });
+    setIsEditing(false);
+    toast.success("Airline details updated successfully!");
   };
 
   const handleCancel = () => {
@@ -177,85 +75,33 @@ export function Airline() {
   const handleDeleteConfiguration = (configId: string) => {
     const updatedConfigs = (gameState.savedSeatConfigurations || []).filter(c => c.id !== configId);
     updateGameState({ savedSeatConfigurations: updatedConfigs });
-    setRemoteSeatConfigs((prev) => prev.filter((c) => c.id !== configId));
     toast.success('Configuration deleted');
   };
 
-  useEffect(() => {
-    try {
-      const currentAirlineRaw = localStorage.getItem('currentAirline');
-      const currentAirline = currentAirlineRaw ? JSON.parse(currentAirlineRaw) : null;
-      if (currentAirline) {
-        setFormData((prev) => ({
-          ...prev,
-          name: currentAirline.name || prev.name,
-          iata: currentAirline.iata_code || currentAirline.iata || prev.iata,
-          icao: currentAirline.icao_code || currentAirline.icao || prev.icao,
-          logo: currentAirline.logo_url || currentAirline.logo || prev.logo,
-        }));
-      }
-    } catch {
-      // noop
+  // Fuel management data
+  const hubs = gameState.hubs || [];
+  const depotCapacity = getFuelDepotCapacity(hubs);
+  const currentReserves = gameState.fuelReserves?.currentGallons || 0;
+  const avgPurchasePrice = gameState.fuelReserves?.avgPurchasePrice || 0;
+  const availableCapacity = depotCapacity - currentReserves;
+  const fillPercent = depotCapacity > 0 ? (currentReserves / depotCapacity) * 100 : 0;
+  const depotDiscount = depotCapacity > 0 ? getFuelDepotDiscount(fuelPurchaseAmount, depotCapacity) : null;
+  const discountedPricePerGal = depotDiscount ? depotDiscount.discountedPrice(fuelPriceData.currentPrice) : fuelPriceData.currentPrice;
+  const purchaseTotalCost = fuelPurchaseAmount * discountedPricePerGal;
+  const marketPriceTotal = fuelPurchaseAmount * fuelPriceData.currentPrice;
+  const savingsOnPurchase = marketPriceTotal - purchaseTotalCost;
+  const trendColor = getPriceTrendColor(fuelPriceData.trend as 'rising' | 'falling' | 'stable');
+
+  const handleBuyFuel = () => {
+    const result = buyFuel(fuelPurchaseAmount);
+    if (result.success) {
+      toast.success('Fuel purchased!', { description: result.message });
+    } else {
+      toast.error('Purchase failed', { description: result.message });
     }
+  };
 
-    let mounted = true;
-    const loadRemoteData = async () => {
-      try {
-        const currentUserRaw = localStorage.getItem('currentUser');
-        const currentAirlineRaw = localStorage.getItem('currentAirline');
-        const currentServer = localStorage.getItem('currentServer');
-        const currentUser = currentUserRaw ? JSON.parse(currentUserRaw) : null;
-        const currentAirline = currentAirlineRaw ? JSON.parse(currentAirlineRaw) : null;
-
-        if (currentAirline?.id) {
-          const cfgResp = await fetch(`/api/aircraft_configs?airlineId=${encodeURIComponent(String(currentAirline.id))}`);
-          if (cfgResp.ok) {
-            const cfgItems = await cfgResp.json();
-            const mappedCfg = (cfgItems || []).map((item: any) => {
-              const configuration = item.configuration || item.config || {};
-              return {
-                id: String(item.id),
-                name: item.name || item.config_name || 'Configuration',
-                aircraftModel: item.aircraftModel || item.aircraft_model || item.model_name || 'Aircraft',
-                configuration,
-                createdDate: item.created || item.createdDate || new Date().toISOString(),
-              };
-            });
-            if (mounted) setRemoteSeatConfigs(mappedCfg);
-          }
-        }
-
-        if (currentUser?.id) {
-          const params = new URLSearchParams({
-            user_id: String(currentUser.id),
-            world_id: String(currentServer || ''),
-          });
-          const ifsResp = await fetch(`/api/v2/ifs_services?${params.toString()}`);
-          if (ifsResp.ok) {
-            const ifsItems = await ifsResp.json();
-            const mappedIfs = (ifsItems || [])
-              .map((item: any) => ({
-                ...(item.ifs_profile || {}),
-                id: String(item.id),
-                createdDate: item.created || new Date().toISOString(),
-              }))
-              .filter((item: any) => item && item.id);
-            if (mounted) setRemoteIfsProfiles(mappedIfs);
-          }
-        }
-      } catch (error) {
-        console.error('Failed to load airline remote data', error);
-      }
-    };
-
-    loadRemoteData();
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  const savedConfigs = (remoteSeatConfigs.length > 0 ? remoteSeatConfigs : (gameState.savedSeatConfigurations || []));
-  const displayedIfsProfiles = (remoteIfsProfiles.length > 0 ? remoteIfsProfiles : ifsProfiles);
+  const savedConfigs = gameState.savedSeatConfigurations || [];
 
   return (
     <div className="space-y-6">
@@ -287,7 +133,7 @@ export function Airline() {
         <Card className="lg:col-span-2 bg-[#0f1420] border-[#1a1f2e] p-8">
           <div className="flex items-start gap-6 mb-8">
             <div className="w-24 h-24 bg-gradient-to-br from-blue-500 to-cyan-600 rounded-2xl flex items-center justify-center flex-shrink-0 overflow-hidden">
-              {isImageLogo ? (
+              {formData.logo.startsWith('data:image') ? (
                 <img 
                   src={formData.logo} 
                   alt="Airline Logo" 
@@ -347,7 +193,6 @@ export function Airline() {
                       currentLogo={formData.logo}
                       onLogoSelect={(logo) => setFormData({ ...formData, logo })}
                       onFileUpload={(file, preview) => {
-                        setPendingLogoFile(file);
                         setFormData({ ...formData, logo: preview });
                       }}
                     />
@@ -363,17 +208,40 @@ export function Airline() {
                     <div className="px-3 py-1 bg-cyan-500/20 rounded-lg border border-cyan-500/30">
                       <span className="text-sm text-cyan-400 font-mono font-bold">{gameState.airline.icao}</span>
                     </div>
+                    {/* Alliance Tag */}
+                    {(() => {
+                      const userAllianceId = localStorage.getItem('fm_user_alliance');
+                      if (!userAllianceId) return null;
+                      const customAlliances: Alliance[] = (() => { try { const s = localStorage.getItem('fm_custom_alliances'); return s ? JSON.parse(s) : []; } catch { return []; } })();
+                      const allAlliances = [...defaultAlliances, ...customAlliances];
+                      const alliance = allAlliances.find(a => a.id === userAllianceId);
+                      if (!alliance) return null;
+                      return (
+                        <div
+                          className="px-3 py-1 rounded-lg border flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition-opacity"
+                          style={{ backgroundColor: `${alliance.color}15`, borderColor: `${alliance.color}30` }}
+                          onClick={() => navigate('/alliances')}
+                          title={`Member of ${alliance.name}`}
+                        >
+                          <Handshake className="w-3.5 h-3.5" style={{ color: alliance.color }} />
+                          <span className="text-sm font-mono font-bold" style={{ color: alliance.color }}>
+                            [{alliance.tag}]
+                          </span>
+                          <span className="text-[10px] text-gray-500 hidden sm:inline">{alliance.name}</span>
+                        </div>
+                      );
+                    })()}
                   </div>
                   <p className="text-gray-400">
                     Founded in {gameState.date.day < 10 ? '0' + gameState.date.day : gameState.date.day} {['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][gameState.date.month - 1]} {gameState.date.year} • Based at {' '}
                     {(() => {
-                      const hq = airports.find(a => a.code === (gameState.airline.hubAirport || gameState.airline.headquarters));
+                      const hq = airports.find(a => a.code === (gameState.airline.hubAirport || (gameState.airline as any).headquarters));
                       return hq ? (
                         <>
                           <span className="text-lg">{getCountryFlag(hq.country)}</span> {hq.city} ({hq.code})
                         </>
                       ) : (
-                        gameState.airline.hubAirport || gameState.airline.headquarters
+                        gameState.airline.hubAirport || (gameState.airline as any).headquarters
                       );
                     })()}
                   </p>
@@ -384,8 +252,8 @@ export function Airline() {
 
           {isEditing && (
             <div className="flex gap-3 pt-6 border-t border-[#1a1f2e]">
-              <Button onClick={handleSave} disabled={isSaving} className="flex-1 bg-green-600 hover:bg-green-700 disabled:opacity-60">
-                {isSaving ? 'Saving...' : 'Save Changes'}
+              <Button onClick={handleSave} className="flex-1 bg-green-600 hover:bg-green-700">
+                Save Changes
               </Button>
               <Button onClick={handleCancel} variant="outline" className="flex-1">
                 Cancel
@@ -394,20 +262,20 @@ export function Airline() {
           )}
 
           {!isEditing && (
-            <div className="grid grid-cols-3 gap-4 pt-6 border-t border-[#1a1f2e]">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-6 border-t border-[#1a1f2e]">
               <div className="bg-[#1a1f2e] rounded-lg p-4">
                 <div className="flex items-center gap-2 mb-2">
                   <Plane className="w-4 h-4 text-blue-400" />
                   <span className="text-xs text-gray-400">Fleet Size</span>
                 </div>
-                <div className="text-2xl font-bold text-white">6</div>
+                <div className="text-2xl font-bold text-white">{(gameState.fleet || []).length || 6}</div>
               </div>
               <div className="bg-[#1a1f2e] rounded-lg p-4">
                 <div className="flex items-center gap-2 mb-2">
                   <Globe2 className="w-4 h-4 text-cyan-400" />
                   <span className="text-xs text-gray-400">Routes</span>
                 </div>
-                <div className="text-2xl font-bold text-white">8</div>
+                <div className="text-2xl font-bold text-white">{(gameState.routes || []).length || 8}</div>
               </div>
               <div className="bg-[#1a1f2e] rounded-lg p-4">
                 <div className="flex items-center gap-2 mb-2">
@@ -483,6 +351,455 @@ export function Airline() {
         </Card>
       </div>
 
+      {/* =================== FUEL MANAGEMENT =================== */}
+      <Card className="bg-[#0f1420] border-[#1a1f2e] p-6">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h3 className="text-lg font-bold bg-gradient-to-r from-blue-400 to-cyan-400 bg-clip-text text-transparent">Fuel Management</h3>
+            <p className="text-xs text-gray-400 mt-1">Monitor market prices and manage your fuel reserves</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${trendColor.bgColor}`}>
+              {fuelPriceData.trend === 'rising' && <ArrowUp className={`w-3.5 h-3.5 ${trendColor.color}`} />}
+              {fuelPriceData.trend === 'falling' && <ArrowDown className={`w-3.5 h-3.5 ${trendColor.color}`} />}
+              {fuelPriceData.trend === 'stable' && <Minus className={`w-3.5 h-3.5 ${trendColor.color}`} />}
+              <span className={`text-sm font-bold ${trendColor.color}`}>
+                ${fuelPriceData.currentPrice.toFixed(2)}/gal
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Left Column: Market Info */}
+          <div className="space-y-4">
+            {/* Price Card */}
+            <div className="bg-[#1a1f2e] rounded-xl p-5 border border-[#2a2f3e]">
+              <div className="flex items-center gap-2 mb-4">
+                <Fuel className="w-5 h-5 text-blue-400" />
+                <span className="text-sm font-bold text-white">Market Price</span>
+              </div>
+              <div className="flex items-end gap-3 mb-3">
+                <span className="text-4xl font-bold text-white">${fuelPriceData.currentPrice.toFixed(2)}</span>
+                <span className="text-sm text-gray-400 mb-1">/gallon</span>
+                {fuelPriceData.priceChange !== 0 && (
+                  <span className={`text-sm font-bold mb-1 ${fuelPriceData.priceChange > 0 ? 'text-red-400' : 'text-green-400'}`}>
+                    {fuelPriceData.priceChange > 0 ? '+' : ''}{fuelPriceData.priceChange.toFixed(1)}%
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <div className="text-[10px] text-gray-500 mb-0.5">Base Price</div>
+                  <div className="text-xs text-gray-300 font-medium">${fuelPriceData.basePrice.toFixed(2)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-gray-500 mb-0.5">Volatility</div>
+                  <div className={`text-xs font-medium ${
+                    fuelPriceData.volatilityLevel === 'high' ? 'text-red-400' : 
+                    fuelPriceData.volatilityLevel === 'medium' ? 'text-amber-400' : 'text-green-400'
+                  }`}>
+                    {(fuelPriceData.volatilityLevel as string).charAt(0).toUpperCase() + (fuelPriceData.volatilityLevel as string).slice(1)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-gray-500 mb-0.5">Trend</div>
+                  <div className={`text-xs font-medium ${trendColor.color}`}>
+                    {(fuelPriceData.trend as string).charAt(0).toUpperCase() + (fuelPriceData.trend as string).slice(1)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Depot Discount Info */}
+            {depotCapacity > 0 && depotDiscount && (
+              <div className="bg-green-500/5 rounded-xl p-4 border border-green-500/15">
+                <div className="flex items-center gap-2 mb-2">
+                  <Droplets className="w-4 h-4 text-green-400" />
+                  <span className="text-sm font-bold text-green-400">Depot Bulk Discount</span>
+                </div>
+                <p className="text-xs text-gray-400 mb-2">
+                  Your fuel depot(s) enable bulk purchasing at discounted rates.
+                </p>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-gray-300">Discount rate</span>
+                  <span className="text-sm font-bold text-green-400">-{depotDiscount.discountPercent}%</span>
+                </div>
+                <div className="flex items-center justify-between mt-1">
+                  <span className="text-xs text-gray-300">Your price</span>
+                  <span className="text-sm font-bold text-white">${discountedPricePerGal.toFixed(2)}/gal</span>
+                </div>
+                {avgPurchasePrice > 0 && (
+                  <div className="flex items-center justify-between mt-1">
+                    <span className="text-xs text-gray-300">Avg. purchase price</span>
+                    <span className={`text-sm font-bold ${avgPurchasePrice < fuelPriceData.currentPrice ? 'text-green-400' : 'text-amber-400'}`}>
+                      ${avgPurchasePrice.toFixed(2)}/gal
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {depotCapacity <= 0 && (
+              <div className="bg-amber-500/5 rounded-xl p-4 border border-amber-500/15">
+                <div className="flex items-center gap-2 mb-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400" />
+                  <span className="text-sm font-bold text-amber-400">No Fuel Depot</span>
+                </div>
+                <p className="text-xs text-gray-400 mb-3">
+                  Build a Fuel Depot at any of your hubs to store fuel and get bulk purchase discounts of 5-15%.
+                </p>
+                <Button 
+                  size="sm"
+                  onClick={() => navigate('/routes')}
+                  className="bg-amber-600 hover:bg-amber-700 text-xs"
+                >
+                  Go to Hub Management
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Reserves + Buy */}
+          <div className="space-y-4">
+            {/* Reserves Gauge */}
+            <div className="bg-[#1a1f2e] rounded-xl p-5 border border-[#2a2f3e]">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <Droplets className="w-5 h-5 text-cyan-400" />
+                  <span className="text-sm font-bold text-white">Fuel Reserves</span>
+                </div>
+                {depotCapacity > 0 && (
+                  <span className="text-xs text-gray-400">
+                    {currentReserves.toLocaleString()} / {depotCapacity.toLocaleString()} gal
+                  </span>
+                )}
+              </div>
+
+              {depotCapacity > 0 ? (
+                <>
+                  {/* Tank gauge */}
+                  <div className="relative h-8 bg-[#0f1420] rounded-lg overflow-hidden border border-[#2a2f3e] mb-3">
+                    <div 
+                      className="absolute inset-y-0 left-0 transition-all duration-500 rounded-lg"
+                      style={{ 
+                        width: `${fillPercent}%`,
+                        background: fillPercent > 80 
+                          ? 'linear-gradient(90deg, #06b6d4, #3b82f6)' 
+                          : fillPercent > 30 
+                            ? 'linear-gradient(90deg, #06b6d4, #22d3ee)' 
+                            : 'linear-gradient(90deg, #f59e0b, #ef4444)',
+                      }}
+                    />
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <span className="text-xs font-bold text-white drop-shadow-md">
+                        {fillPercent.toFixed(1)}% Full
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-[#0f1420] rounded-lg p-3">
+                      <div className="text-[10px] text-gray-500 mb-0.5">Available Space</div>
+                      <div className="text-sm text-white font-bold">{availableCapacity.toLocaleString()} gal</div>
+                    </div>
+                    <div className="bg-[#0f1420] rounded-lg p-3">
+                      <div className="text-[10px] text-gray-500 mb-0.5">Asset Value</div>
+                      <div className="text-sm text-green-400 font-bold">
+                        ${(currentReserves * avgPurchasePrice).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="text-center py-6 text-gray-500">
+                  <Fuel className="w-10 h-10 mx-auto mb-2 opacity-30" />
+                  <p className="text-xs">No fuel depot available</p>
+                </div>
+              )}
+            </div>
+
+            {/* Daily Fuel Consumption Stats */}
+            {gameState.fuelReserves?.dailyFuelGallons != null && gameState.fuelReserves.dailyFuelGallons > 0 && (
+              <div className="bg-[#1a1f2e] rounded-xl p-4 border border-[#2a2f3e]">
+                <div className="flex items-center gap-2 mb-3">
+                  <Fuel className="w-4 h-4 text-amber-400" />
+                  <span className="text-sm font-bold text-white">Daily Consumption</span>
+                  <span className="text-[10px] text-gray-500 ml-auto">Last turn</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="bg-[#0f1420] rounded-lg p-2.5">
+                    <div className="text-[10px] text-gray-500 mb-0.5">Gallons Used</div>
+                    <div className="text-xs text-white font-bold">{gameState.fuelReserves.dailyFuelGallons.toLocaleString()}</div>
+                  </div>
+                  <div className="bg-[#0f1420] rounded-lg p-2.5">
+                    <div className="text-[10px] text-gray-500 mb-0.5">Total Fuel Cost</div>
+                    <div className="text-xs text-red-400 font-bold">
+                      ${((gameState.fuelReserves.dailyFuelCostMarket || 0) + (gameState.fuelReserves.dailyFuelCostReserves || 0)).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    </div>
+                  </div>
+                  {(gameState.fuelReserves.dailyFuelCostReserves || 0) > 0 && (
+                    <div className="bg-[#0f1420] rounded-lg p-2.5">
+                      <div className="text-[10px] text-gray-500 mb-0.5">From Reserves</div>
+                      <div className="text-xs text-cyan-400 font-bold">
+                        ${(gameState.fuelReserves.dailyFuelCostReserves || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                      </div>
+                    </div>
+                  )}
+                  {(gameState.fuelReserves.dailyFuelSavings || 0) > 0 && (
+                    <div className="bg-green-500/5 rounded-lg p-2.5 border border-green-500/10">
+                      <div className="text-[10px] text-green-500 mb-0.5">Savings</div>
+                      <div className="text-xs text-green-400 font-bold">
+                        ${(gameState.fuelReserves.dailyFuelSavings || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Purchase Panel */}
+            {depotCapacity > 0 && (
+              <div className="bg-[#1a1f2e] rounded-xl p-5 border border-[#2a2f3e]">
+                <div className="flex items-center gap-2 mb-4">
+                  <Fuel className="w-5 h-5 text-blue-400" />
+                  <span className="text-sm font-bold text-white">Purchase Fuel</span>
+                </div>
+
+                {/* Amount input */}
+                <div className="mb-3">
+                  <Label className="text-xs text-gray-400 mb-1.5 block">Amount (gallons)</Label>
+                  <Input
+                    type="number"
+                    min={1000}
+                    max={availableCapacity}
+                    step={1000}
+                    value={fuelPurchaseAmount}
+                    onChange={(e) => setFuelPurchaseAmount(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="bg-[#0f1420] border-[#2a2f3e] text-white"
+                  />
+                </div>
+
+                {/* Quick amounts */}
+                <div className="flex gap-2 mb-4">
+                  {[5000, 10000, 25000, 50000].filter(v => v <= availableCapacity || availableCapacity >= 5000).map(amount => (
+                    <button
+                      key={amount}
+                      onClick={() => setFuelPurchaseAmount(Math.min(amount, availableCapacity))}
+                      className={`flex-1 text-[10px] py-1.5 rounded-md border transition-all ${
+                        fuelPurchaseAmount === amount 
+                          ? 'bg-blue-500/20 border-blue-500/50 text-blue-400' 
+                          : 'bg-[#0f1420] border-[#2a2f3e] text-gray-400 hover:border-gray-600'
+                      }`}
+                    >
+                      {(amount / 1000).toFixed(0)}K
+                    </button>
+                  ))}
+                  {availableCapacity > 0 && (
+                    <button
+                      onClick={() => setFuelPurchaseAmount(availableCapacity)}
+                      className={`flex-1 text-[10px] py-1.5 rounded-md border transition-all ${
+                        fuelPurchaseAmount === availableCapacity 
+                          ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-400' 
+                          : 'bg-[#0f1420] border-[#2a2f3e] text-gray-400 hover:border-gray-600'
+                      }`}
+                    >
+                      MAX
+                    </button>
+                  )}
+                </div>
+
+                {/* Cost summary */}
+                <div className="space-y-1.5 mb-4 p-3 bg-[#0f1420] rounded-lg">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-gray-400">Market price</span>
+                    <span className="text-gray-300 line-through">${marketPriceTotal.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-gray-400">Your price ({depotDiscount?.discountPercent || 0}% off)</span>
+                    <span className="text-white font-bold">${purchaseTotalCost.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                  </div>
+                  {savingsOnPurchase > 0 && (
+                    <div className="flex items-center justify-between text-xs pt-1 border-t border-[#1a1f2e]">
+                      <span className="text-green-400">You save</span>
+                      <span className="text-green-400 font-bold">${savingsOnPurchase.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                    </div>
+                  )}
+                </div>
+
+                <Button
+                  onClick={handleBuyFuel}
+                  disabled={fuelPurchaseAmount <= 0 || fuelPurchaseAmount > availableCapacity || purchaseTotalCost > gameState.cash}
+                  className="w-full bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Fuel className="w-4 h-4 mr-2" />
+                  Purchase {fuelPurchaseAmount.toLocaleString()} Gallons
+                </Button>
+                {purchaseTotalCost > gameState.cash && (
+                  <p className="text-[10px] text-red-400 mt-1.5 text-center">Insufficient funds (need ${purchaseTotalCost.toLocaleString(undefined, { maximumFractionDigits: 0 })})</p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* =================== FUEL PRICE HISTORY CHART =================== */}
+        {fuelPriceData.priceHistory.length > 1 && (() => {
+          const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+          const fullHistory = fuelPriceData.priceHistory;
+          const slicedHistory = fuelChartRange === '30' 
+            ? fullHistory.slice(-30) 
+            : fuelChartRange === '60' 
+              ? fullHistory.slice(-60) 
+              : fullHistory;
+
+          const chartData = slicedHistory.map((entry) => ({
+            label: `${months[entry.date.month - 1]} ${entry.date.day}`,
+            price: parseFloat(entry.price.toFixed(2)),
+            change: parseFloat(entry.change.toFixed(1)),
+          }));
+
+          const prices = slicedHistory.map(e => e.price);
+          const minPrice = Math.floor(Math.min(...prices) * 10) / 10 - 0.2;
+          const maxPrice = Math.ceil(Math.max(...prices) * 10) / 10 + 0.2;
+          const avgPrice = prices.reduce((a, b) => a + b, 0) / prices.length;
+          const highPrice = Math.max(...prices);
+          const lowPrice = Math.min(...prices);
+
+          return (
+            <div className="mt-6">
+              <div className="bg-[#1a1f2e] rounded-xl p-5 border border-[#2a2f3e]">
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2">
+                    <TrendingUp className="w-5 h-5 text-blue-400" />
+                    <span className="text-sm font-bold text-white">Price History</span>
+                    <span className="text-[10px] text-gray-500">({slicedHistory.length} data points)</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {(['30', '60', 'all'] as const).map(range => (
+                      <button
+                        key={range}
+                        onClick={() => setFuelChartRange(range)}
+                        className={`text-[10px] px-2.5 py-1 rounded-md border transition-all ${
+                          fuelChartRange === range
+                            ? 'bg-blue-500/20 border-blue-500/50 text-blue-400'
+                            : 'bg-[#0f1420] border-[#2a2f3e] text-gray-400 hover:border-gray-600'
+                        }`}
+                      >
+                        {range === 'all' ? 'All' : `${range}D`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Stats row */}
+                <div className="grid grid-cols-4 gap-3 mb-4">
+                  <div className="bg-[#0f1420] rounded-lg p-2.5">
+                    <div className="text-[10px] text-gray-500 mb-0.5">High</div>
+                    <div className="text-xs text-red-400 font-bold">${highPrice.toFixed(2)}</div>
+                  </div>
+                  <div className="bg-[#0f1420] rounded-lg p-2.5">
+                    <div className="text-[10px] text-gray-500 mb-0.5">Low</div>
+                    <div className="text-xs text-green-400 font-bold">${lowPrice.toFixed(2)}</div>
+                  </div>
+                  <div className="bg-[#0f1420] rounded-lg p-2.5">
+                    <div className="text-[10px] text-gray-500 mb-0.5">Average</div>
+                    <div className="text-xs text-blue-400 font-bold">${avgPrice.toFixed(2)}</div>
+                  </div>
+                  <div className="bg-[#0f1420] rounded-lg p-2.5">
+                    <div className="text-[10px] text-gray-500 mb-0.5">Spread</div>
+                    <div className="text-xs text-amber-400 font-bold">${(highPrice - lowPrice).toFixed(2)}</div>
+                  </div>
+                </div>
+
+                {/* Chart */}
+                <div className="h-[240px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="fuelPriceGradient" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.3} />
+                          <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1a1f2e" vertical={false} />
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fill: '#6b7280', fontSize: 10 }}
+                        tickLine={false}
+                        axisLine={{ stroke: '#2a2f3e' }}
+                        interval={Math.max(0, Math.floor(chartData.length / 8) - 1)}
+                      />
+                      <YAxis
+                        domain={[minPrice, maxPrice]}
+                        tick={{ fill: '#6b7280', fontSize: 10 }}
+                        tickLine={false}
+                        axisLine={false}
+                        tickFormatter={(val: number) => `$${val.toFixed(1)}`}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: '#0f1420',
+                          border: '1px solid #2a2f3e',
+                          borderRadius: '8px',
+                          boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+                        }}
+                        labelStyle={{ color: '#9ca3af', fontSize: 11 }}
+                        formatter={(value: number, name: string) => {
+                          if (name === 'price') return [`$${value.toFixed(2)}/gal`, 'Price'];
+                          return [`${value > 0 ? '+' : ''}${value.toFixed(1)}%`, 'Change'];
+                        }}
+                      />
+                      <ReferenceLine
+                        y={fuelPriceData.basePrice}
+                        stroke="#4b5563"
+                        strokeDasharray="6 3"
+                        label={{ value: 'Base', fill: '#6b7280', fontSize: 10, position: 'right' }}
+                      />
+                      {avgPurchasePrice > 0 && (
+                        <ReferenceLine
+                          y={avgPurchasePrice}
+                          stroke="#22c55e"
+                          strokeDasharray="4 4"
+                          label={{ value: 'Avg Buy', fill: '#22c55e', fontSize: 10, position: 'left' }}
+                        />
+                      )}
+                      <Area
+                        type="monotone"
+                        dataKey="price"
+                        stroke="#06b6d4"
+                        strokeWidth={2}
+                        fill="url(#fuelPriceGradient)"
+                        dot={false}
+                        activeDot={{ r: 4, fill: '#06b6d4', stroke: '#0f1420', strokeWidth: 2 }}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+
+                {/* Legend */}
+                <div className="flex items-center gap-4 mt-3 justify-center">
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-3 h-0.5 bg-cyan-500 rounded" />
+                    <span className="text-[10px] text-gray-400">Market Price</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-3 h-0.5 border-t border-dashed border-gray-500" />
+                    <span className="text-[10px] text-gray-400">Base Price</span>
+                  </div>
+                  {avgPurchasePrice > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-3 h-0.5 border-t border-dashed border-green-500" />
+                      <span className="text-[10px] text-gray-400">Avg. Purchase</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </Card>
+
       {/* Saved Seat Configurations */}
       <Card className="bg-[#0f1420] border-[#1a1f2e] p-6">
         <div className="flex items-center justify-between mb-6">
@@ -531,9 +848,9 @@ export function Airline() {
                       <div className="flex items-center gap-2">
                         <div
                           className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: config.configuration.classNames?.first.color || '#f59e0b' }}
+                          style={{ backgroundColor: (config.configuration as any).classNames?.first?.color || '#f59e0b' }}
                         />
-                        <span className="text-xs text-gray-300">{config.configuration.classNames?.first.name || 'First Class'}</span>
+                        <span className="text-xs text-gray-300">{(config.configuration as any).classNames?.first?.name || 'First Class'}</span>
                         <span className="ml-auto text-xs text-gray-400">{config.configuration.firstClass}</span>
                       </div>
                     )}
@@ -541,9 +858,9 @@ export function Airline() {
                       <div className="flex items-center gap-2">
                         <div
                           className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: config.configuration.classNames?.business.color || '#ef4444' }}
+                          style={{ backgroundColor: (config.configuration as any).classNames?.business?.color || '#ef4444' }}
                         />
-                        <span className="text-xs text-gray-300">{config.configuration.classNames?.business.name || 'Business'}</span>
+                        <span className="text-xs text-gray-300">{(config.configuration as any).classNames?.business?.name || 'Business'}</span>
                         <span className="ml-auto text-xs text-gray-400">{config.configuration.business}</span>
                       </div>
                     )}
@@ -551,9 +868,9 @@ export function Airline() {
                       <div className="flex items-center gap-2">
                         <div
                           className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: config.configuration.classNames?.premiumEconomy.color || '#a855f7' }}
+                          style={{ backgroundColor: (config.configuration as any).classNames?.premiumEconomy?.color || '#a855f7' }}
                         />
-                        <span className="text-xs text-gray-300">{config.configuration.classNames?.premiumEconomy.name || 'Premium Economy'}</span>
+                        <span className="text-xs text-gray-300">{(config.configuration as any).classNames?.premiumEconomy?.name || 'Premium Economy'}</span>
                         <span className="ml-auto text-xs text-gray-400">{config.configuration.premiumEconomy}</span>
                       </div>
                     )}
@@ -561,22 +878,47 @@ export function Airline() {
                       <div className="flex items-center gap-2">
                         <div
                           className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: config.configuration.classNames?.economy.color || '#3b82f6' }}
+                          style={{ backgroundColor: (config.configuration as any).classNames?.economy?.color || '#3b82f6' }}
                         />
-                        <span className="text-xs text-gray-300">{config.configuration.classNames?.economy.name || 'Economy'}</span>
+                        <span className="text-xs text-gray-300">{(config.configuration as any).classNames?.economy?.name || 'Economy'}</span>
                         <span className="ml-auto text-xs text-gray-400">{config.configuration.economy}</span>
                       </div>
                     )}
                   </div>
 
                   <div className="pt-2 border-t border-[#2a2f3e] mt-3 text-xs text-gray-500">
-                    Created {new Date(config.createdDate).toLocaleDateString()}
+                    Created {new Date((config as any).createdDate).toLocaleDateString()}
                   </div>
                 </div>
               </div>
             ))}
           </div>
         )}
+      </Card>
+
+      {/* Cargo Management System */}
+      <Card className="bg-[#0f1420] border-[#1a1f2e] p-6">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h3 className="text-lg font-bold bg-gradient-to-r from-orange-400 to-yellow-500 bg-clip-text text-transparent">Cargo Management System</h3>
+            <p className="text-xs text-gray-400 mt-1">Manage cargo operations and contracts</p>
+          </div>
+          <Button
+            onClick={() => setIsCargoModalOpen(true)}
+            className="bg-gradient-to-r from-orange-600 to-yellow-600 hover:from-orange-700 hover:to-yellow-700"
+          >
+            <Package className="w-4 h-4 mr-2" />
+            Open Cargo Management
+          </Button>
+        </div>
+
+        <div className="text-center py-8 bg-gradient-to-br from-orange-500/5 to-yellow-500/5 rounded-lg border border-orange-500/10">
+          <Package className="w-12 h-12 mx-auto mb-3 text-orange-400" />
+          <p className="text-sm text-gray-300 mb-2">NEW: Cargo Operations Available!</p>
+          <p className="text-xs text-gray-400">
+            Expand your business with freight contracts, dedicated cargo aircraft, and lucrative delivery routes
+          </p>
+        </div>
       </Card>
 
       {/* In-Flight Service Profiles */}
@@ -598,7 +940,7 @@ export function Airline() {
           </Button>
         </div>
 
-        {displayedIfsProfiles.length === 0 ? (
+        {ifsProfiles.length === 0 ? (
           <div className="text-center py-12 text-gray-400">
             <UtensilsCrossed className="w-12 h-12 mx-auto mb-3 opacity-50" />
             <p className="text-sm">{t('ifs.noProfiles')}</p>
@@ -606,7 +948,7 @@ export function Airline() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {displayedIfsProfiles.map((profile) => {
+            {ifsProfiles.map((profile) => {
               const totalCostEconomy = 
                 mealOptions[profile.economy.meal.quality].cost +
                 (profile.economy.beverages.nonAlcoholic.enabled ? profile.economy.beverages.nonAlcoholic.quantity * profile.economy.beverages.nonAlcoholic.cost : 0) +
@@ -614,7 +956,6 @@ export function Airline() {
                 (profile.economy.beverages.alcoholic.enabled ? profile.economy.beverages.alcoholic.quantity * profile.economy.beverages.alcoholic.cost : 0) +
                 (profile.economy.beverages.liquors.enabled ? profile.economy.beverages.liquors.quantity * profile.economy.beverages.liquors.cost : 0);
 
-              // Определяем самое премиальное блюдо в профиле
               const meals = [
                 { class: 'First', quality: profile.firstClass.meal.quality },
                 { class: 'Business', quality: profile.business.meal.quality },
@@ -622,7 +963,6 @@ export function Airline() {
                 { class: 'Economy', quality: profile.economy.meal.quality },
               ];
               
-              // Выбираем изображение в зависимости от лучшего типа питания
               const mealQualityOrder = ['5-course', '3-course', 'hot-meal', 'two-meals', 'one-meal', 'none'];
               const bestMeal = meals.reduce((best, current) => {
                 const currentIndex = mealQualityOrder.indexOf(current.quality);
@@ -644,7 +984,6 @@ export function Airline() {
                   key={profile.id}
                   className="relative overflow-hidden rounded-lg border border-[#2a2f3e] hover:border-cyan-500/50 transition-all group"
                 >
-                  {/* Background Image with Gradient Overlay */}
                   {backgroundImages[bestMeal.quality] && (
                     <>
                       <div 
@@ -655,9 +994,7 @@ export function Airline() {
                     </>
                   )}
                   
-                  {/* Content */}
                   <div className="relative p-4">
-                    {/* Header */}
                     <div className="flex items-start justify-between mb-4">
                       <div className="flex-1">
                         <div className="flex items-center gap-2 mb-1">
@@ -665,7 +1002,7 @@ export function Airline() {
                           <h4 className="font-bold text-white text-sm">{profile.name}</h4>
                         </div>
                         <p className="text-xs text-gray-400">
-                          Created {new Date(profile.createdDate).toLocaleDateString()}
+                          Created {new Date((profile as any).createdDate).toLocaleDateString()}
                         </p>
                       </div>
                       <div className="flex items-center gap-1">
@@ -683,18 +1020,7 @@ export function Airline() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={async () => {
-                            try {
-                              const isRemote = remoteIfsProfiles.some((p) => p.id === profile.id);
-                              if (isRemote) {
-                                await fetch(`/api/v2/ifs_services/${encodeURIComponent(String(profile.id))}`, {
-                                  method: 'DELETE',
-                                });
-                                setRemoteIfsProfiles((prev) => prev.filter((p) => p.id !== profile.id));
-                              }
-                            } catch (error) {
-                              console.error('Failed to delete remote IFS profile', error);
-                            }
+                          onClick={() => {
                             deleteIFSProfile(profile.id);
                             toast.success('IFS profile deleted');
                           }}
@@ -705,9 +1031,7 @@ export function Airline() {
                       </div>
                     </div>
 
-                    {/* Class Info Grid */}
                     <div className="grid grid-cols-2 gap-2 mb-3">
-                      {/* First Class */}
                       {profile.firstClass.meal.quality !== 'none' && (
                         <div className="bg-purple-500/10 border border-purple-500/20 rounded px-2 py-1.5">
                           <div className="text-[10px] text-purple-400 font-medium mb-0.5">First Class</div>
@@ -717,7 +1041,6 @@ export function Airline() {
                         </div>
                       )}
                       
-                      {/* Business */}
                       {profile.business.meal.quality !== 'none' && (
                         <div className="bg-blue-500/10 border border-blue-500/20 rounded px-2 py-1.5">
                           <div className="text-[10px] text-blue-400 font-medium mb-0.5">Business</div>
@@ -727,7 +1050,6 @@ export function Airline() {
                         </div>
                       )}
                       
-                      {/* Premium Economy */}
                       {profile.premiumEconomy.meal.quality !== 'none' && (
                         <div className="bg-cyan-500/10 border border-cyan-500/20 rounded px-2 py-1.5">
                           <div className="text-[10px] text-cyan-400 font-medium mb-0.5">Premium Eco</div>
@@ -737,7 +1059,6 @@ export function Airline() {
                         </div>
                       )}
                       
-                      {/* Economy */}
                       {profile.economy.meal.quality !== 'none' && (
                         <div className="bg-gray-500/10 border border-gray-500/20 rounded px-2 py-1.5">
                           <div className="text-[10px] text-gray-400 font-medium mb-0.5">Economy</div>
@@ -748,7 +1069,6 @@ export function Airline() {
                       )}
                     </div>
 
-                    {/* Cost Summary */}
                     <div className="pt-3 border-t border-gray-700/50">
                       <div className="flex items-center justify-between text-xs mb-1.5">
                         <span className="text-gray-400">Economy Cost/pax</span>
@@ -761,7 +1081,6 @@ export function Airline() {
                         </div>
                       )}
                       
-                      {/* Beverage indicators */}
                       <div className="flex items-center gap-1 mt-2 flex-wrap">
                         {(profile.economy.beverages.nonAlcoholic.enabled || 
                           profile.business.beverages.nonAlcoholic.enabled ||
@@ -809,43 +1128,16 @@ export function Airline() {
           setEditingIFSProfile(undefined);
         }}
         onSave={(profile) => {
-          (async () => {
-            try {
-              const currentUserRaw = localStorage.getItem('currentUser');
-              const currentServer = localStorage.getItem('currentServer');
-              const currentUser = currentUserRaw ? JSON.parse(currentUserRaw) : null;
-              if (currentUser?.id) {
-                const response = await fetch('/api/v2/ifs_services', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    user_id: currentUser.id,
-                    world_id: currentServer,
-                    ifs_profile: profile,
-                    compount_names: [],
-                  }),
-                });
-                if (response.ok) {
-                  const created = await response.json();
-                  setRemoteIfsProfiles((prev) => [
-                    {
-                      ...profile,
-                      id: created.id,
-                      createdDate: created.created || new Date().toISOString(),
-                    },
-                    ...prev,
-                  ]);
-                }
-              }
-            } catch (error) {
-              console.error('Failed to save IFS profile remotely', error);
-            }
-
-            saveIFSProfile(profile);
-            toast.success('IFS profile saved successfully!');
-          })();
+          saveIFSProfile(profile);
+          toast.success('IFS profile saved successfully!');
         }}
         existingProfile={editingIFSProfile}
+      />
+
+      {/* Cargo Management Modal */}
+      <CargoManagementModal
+        isOpen={isCargoModalOpen}
+        onClose={() => setIsCargoModalOpen(false)}
       />
 
       {/* Company History */}

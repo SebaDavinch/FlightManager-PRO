@@ -1,0 +1,5 @@
+AUTH_STATUS 503
+
+No auth token received; trying unauthenticated GET
+FM_USERS_STATUS 503
+

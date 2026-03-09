@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useGame } from '../contexts/GameContext';
 import { servers } from '../data/servers';
-import type { Airport } from '../components/AirportMap';
+import { Airport } from '../data/airports';
 import { Card } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -40,6 +40,18 @@ export function CreateAirline() {
   const [logoPreview, setLogoPreview] = useState<string>('');
   const [selectedAirport, setSelectedAirport] = useState<Airport | null>(null);
 
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setLogo(file);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setLogoPreview(reader.result as string);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
   const handleStep1Next = () => {
     if (!selectedServer) {
       toast.error('Please select a server');
@@ -61,81 +73,51 @@ export function CreateAirline() {
       toast.error('ICAO code must be exactly 3 characters');
       return;
     }
+
+    const airlineData = {
+      name: airlineName,
+      iata: iataCode.toUpperCase(),
+      icao: icaoCode.toUpperCase(),
+      logo: logoPreview || null,
+      hubAirport: selectedAirport.code,
+    };
     
-    (async () => {
-      const currentUserStr = localStorage.getItem('currentUser');
-      const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
-      if (!currentUser?.id) {
-        toast.error('Please login first to create airline');
-        return;
-      }
+    // Get existing saved airlines or initialize empty array
+    const savedAirlinesStr = localStorage.getItem('savedAirlines');
+    const savedAirlines = savedAirlinesStr ? JSON.parse(savedAirlinesStr) : [];
+    
+    // Create new airline data
+    const newAirline = {
+      id: Date.now().toString(),
+      serverId: selectedServer,
+      airline: {
+        name: airlineName,
+        iata: iataCode.toUpperCase(),
+        icao: icaoCode.toUpperCase(),
+        logo: logoPreview || null,
+        hubAirport: selectedAirport.code,
+      },
+      lastPlayed: new Date().toISOString(),
+    };
+    
+    // Add to saved airlines
+    savedAirlines.push(newAirline);
+    localStorage.setItem('savedAirlines', JSON.stringify(savedAirlines));
+    
+    // Set as current game state
+    localStorage.setItem('currentAirline', JSON.stringify(newAirline.airline));
+    localStorage.setItem('currentServer', selectedServer!);
+    localStorage.setItem('isLoggedIn', 'true');
+    localStorage.setItem('registrationData', JSON.stringify({
+      serverId: selectedServer,
+      airline: airlineData,
+    }));
+    
+    // Update React context state so ProtectedRoute sees changes immediately
+    login(selectedServer!, airlineData);
 
-      try {
-        const listResp = await fetch(`/api/airlines?user_id=${encodeURIComponent(String(currentUser.id))}`);
-        if (listResp.ok) {
-          const existing = await listResp.json();
-          if (Array.isArray(existing) && existing.length >= 3) {
-            toast.error('Maximum 3 airlines per account');
-            return;
-          }
-        }
-      } catch {
-        // Ignore pre-check failures; backend remains source of truth.
-      }
-
-      const payload = {
-        serverId: selectedServer,
-        airline: {
-          user: currentUser.id,
-          name: airlineName,
-          iata_code: iataCode.toUpperCase(),
-          icao_code: icaoCode.toUpperCase(),
-          // prefer PB airport id
-          headquarters: selectedAirport.id || selectedAirport.code,
-          logo_url: logoPreview || null,
-          balance: 10000000,
-          status: 'active',
-        },
-        lastPlayed: new Date().toISOString(),
-      };
-      try {
-        const r = await fetch('/api/airlines', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (r.ok) {
-          const created = await r.json();
-          localStorage.setItem('currentAirline', JSON.stringify(created));
-          localStorage.setItem('currentServer', selectedServer || '');
-
-          login(selectedServer || '', {
-            name: created?.name || airlineName,
-            iata: created?.iata_code || iataCode.toUpperCase(),
-            icao: created?.icao_code || icaoCode.toUpperCase(),
-            logo: created?.logo_url || logoPreview || '✈️',
-            hubAirport: created?.headquarters?.iata_code || selectedAirport?.code || 'JFK',
-          });
-
-          toast.success('Airline created successfully!');
-          navigate('/');
-          return;
-        }
-        let errMessage = 'Create airline failed';
-        try {
-          const body = await r.json();
-          errMessage = String(body?.detail || body?.message || errMessage);
-        } catch {
-          const errText = await r.text();
-          if (errText) errMessage = errText;
-        }
-        throw new Error(errMessage);
-      } catch (e) {
-        console.warn('Failed to create airline via backend', e);
-        const message = e instanceof Error ? e.message : 'PocketBase create airline failed';
-        toast.error(message);
-      }
-    })();
+    toast.success('Airline created successfully!');
+    navigate('/');
   };
 
   return (

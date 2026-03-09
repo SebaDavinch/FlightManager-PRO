@@ -1,14 +1,15 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
 import { Slider } from './ui/slider';
 import { Badge } from './ui/badge';
 import { Card } from './ui/card';
-import { Plane, Users, DollarSign, ThumbsUp, RotateCcw, Tv, Wifi, UsbIcon, Zap, Coffee, Armchair, X, Save, Trash2, BookOpen, Palette, Plus } from 'lucide-react';
+import { Plane, Users, DollarSign, ThumbsUp, RotateCcw, Tv, Wifi, UsbIcon, Zap, Armchair, X, Save, Trash2, BookOpen, Palette, Plus, ChevronDown, Columns3 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Switch } from './ui/switch';
 import { useGame } from '../contexts/GameContext';
 import { Input } from './ui/input';
+import { SeatConfigHelp, IFEHelp, IFSHelp } from './GameHelpTooltip';
 
 interface SeatConfigurationModalProps {
   isOpen: boolean;
@@ -18,6 +19,7 @@ interface SeatConfigurationModalProps {
     model: string;
     manufacturer: string;
     maxSeats: number;
+    purchasePrice?: number; // Base aircraft purchase price
   } | null;
   purchaseType?: 'new' | 'used' | 'lease';
   onComplete: (config: SeatConfiguration) => void;
@@ -42,6 +44,12 @@ export interface SeatConfiguration {
     business: ClassCustomization;
     premiumEconomy: ClassCustomization;
     economy: ClassCustomization;
+  };
+  cabinLayouts?: {
+    first: string;           // Layout label e.g. "2-2"
+    business: string;
+    premiumEconomy: string;
+    economy: string;
   };
 }
 
@@ -186,6 +194,53 @@ const EQUIPMENT_MONTHLY_COSTS = {
   },
 };
 
+// Cabin layout configurations
+interface CabinLayout {
+  label: string;        // Display label like "3-3" or "2-4-2"
+  groups: number[];     // Seat groups per row, e.g. [3, 3] or [2, 4, 2]
+  seatsPerRow: number;  // Total seats per row
+  type: 'narrow' | 'wide';
+}
+
+const CABIN_LAYOUTS: Record<string, CabinLayout[]> = {
+  first: [
+    { label: '1-1', groups: [1, 1], seatsPerRow: 2, type: 'narrow' },
+    { label: '2-2', groups: [2, 2], seatsPerRow: 4, type: 'narrow' },
+    { label: '1-2-1', groups: [1, 2, 1], seatsPerRow: 4, type: 'wide' },
+    { label: '1-1-1', groups: [1, 1, 1], seatsPerRow: 3, type: 'wide' },
+    { label: '2-2-2', groups: [2, 2, 2], seatsPerRow: 6, type: 'wide' },
+  ],
+  business: [
+    { label: '2-2', groups: [2, 2], seatsPerRow: 4, type: 'narrow' },
+    { label: '3-3', groups: [3, 3], seatsPerRow: 6, type: 'narrow' },
+    { label: '1-2-1', groups: [1, 2, 1], seatsPerRow: 4, type: 'wide' },
+    { label: '2-2-2', groups: [2, 2, 2], seatsPerRow: 6, type: 'wide' },
+    { label: '2-3-2', groups: [2, 3, 2], seatsPerRow: 7, type: 'wide' },
+  ],
+  premiumEconomy: [
+    { label: '3-3', groups: [3, 3], seatsPerRow: 6, type: 'narrow' },
+    { label: '2-2', groups: [2, 2], seatsPerRow: 4, type: 'narrow' },
+    { label: '2-3-2', groups: [2, 3, 2], seatsPerRow: 7, type: 'wide' },
+    { label: '2-4-2', groups: [2, 4, 2], seatsPerRow: 8, type: 'wide' },
+    { label: '3-3-3', groups: [3, 3, 3], seatsPerRow: 9, type: 'wide' },
+  ],
+  economy: [
+    { label: '3-3', groups: [3, 3], seatsPerRow: 6, type: 'narrow' },
+    { label: '2-3', groups: [2, 3], seatsPerRow: 5, type: 'narrow' },
+    { label: '2-4-2', groups: [2, 4, 2], seatsPerRow: 8, type: 'wide' },
+    { label: '3-3-3', groups: [3, 3, 3], seatsPerRow: 9, type: 'wide' },
+    { label: '3-4-3', groups: [3, 4, 3], seatsPerRow: 10, type: 'wide' },
+  ],
+};
+
+// Default layout indices per class
+const DEFAULT_LAYOUTS = {
+  first: 1,           // 2-2
+  business: 0,        // 2-2
+  premiumEconomy: 0,  // 3-3
+  economy: 0,         // 3-3
+};
+
 export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType, onComplete }: SeatConfigurationModalProps) {
   const { savedConfigurations, saveConfiguration, deleteConfiguration, getConfigurationsForAircraft } = useGame();
   
@@ -242,6 +297,22 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
 
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [configName, setConfigName] = useState('');
+  const [collapsedClasses, setCollapsedClasses] = useState<Record<string, boolean>>({});
+
+  // Cabin layout selection per class (index into CABIN_LAYOUTS[class])
+  const [cabinLayouts, setCabinLayouts] = useState<Record<string, number>>({
+    first: DEFAULT_LAYOUTS.first,
+    business: DEFAULT_LAYOUTS.business,
+    premiumEconomy: DEFAULT_LAYOUTS.premiumEconomy,
+    economy: DEFAULT_LAYOUTS.economy,
+  });
+
+  // Helper to get current layout for a class
+  const getLayout = (classKey: string): CabinLayout => {
+    const layouts = CABIN_LAYOUTS[classKey];
+    const idx = cabinLayouts[classKey] ?? 0;
+    return layouts[idx] || layouts[0];
+  };
 
   const maxSeats = aircraft?.maxSeats || 189;
 
@@ -460,6 +531,129 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
     toast.success('Class added back');
   };
 
+  // Render a single airline-style seat (top-down view like online check-in)
+  const renderSeat = (key: string, color: string, size: 'lg' | 'md' | 'sm' | 'xs', letter: string) => {
+    const sizeMap = {
+      lg: { w: 28, h: 32, armW: 3, headH: 8, gap: 2, fontSize: 8 },
+      md: { w: 24, h: 28, armW: 2.5, headH: 7, gap: 2, fontSize: 7 },
+      sm: { w: 22, h: 26, armW: 2, headH: 6, gap: 1.5, fontSize: 7 },
+      xs: { w: 20, h: 24, armW: 2, headH: 5, gap: 1.5, fontSize: 6 },
+    };
+    const s = sizeMap[size];
+    const totalW = s.w + s.armW * 2 + s.gap * 2;
+    return (
+      <div key={key} className="flex flex-col items-center" style={{ width: totalW }}>
+        <svg width={totalW} height={s.h} viewBox={`0 0 ${totalW} ${s.h}`}>
+          {/* Left armrest */}
+          <rect x={0} y={s.headH - 1} width={s.armW} height={s.h - s.headH} rx={1} fill={`${color}60`} />
+          {/* Right armrest */}
+          <rect x={s.w + s.armW + s.gap * 2} y={s.headH - 1} width={s.armW} height={s.h - s.headH} rx={1} fill={`${color}60`} />
+          {/* Seat back (headrest) - rounded top */}
+          <rect x={s.armW + s.gap} y={0} width={s.w} height={s.headH + 2} rx={s.w / 4} ry={s.headH / 2} fill={`${color}40`} stroke={color} strokeWidth={1} />
+          {/* Seat cushion */}
+          <rect x={s.armW + s.gap} y={s.headH + 1} width={s.w} height={s.h - s.headH - 2} rx={2} fill={`${color}25`} stroke={color} strokeWidth={1} />
+          {/* Seat letter */}
+          <text x={s.armW + s.gap + s.w / 2} y={s.headH + (s.h - s.headH) / 2 + 1} textAnchor="middle" dominantBaseline="middle" fill={color} fontSize={s.fontSize} fontWeight="bold" opacity={0.9}>
+            {letter}
+          </text>
+        </svg>
+      </div>
+    );
+  };
+
+  // Get seat letters based on group configuration (skip I - airline convention)
+  const getSeatLetters = (groups: number[]): string[] => {
+    const total = groups.reduce((a, b) => a + b, 0);
+    const letters = 'ABCDEFGHJK';
+    return Array.from({ length: total }, (_, i) => letters[i] || String(i + 1));
+  };
+
+  // Render seat rows with aisle gap, row numbers, and seat letters
+  const renderSeatRows = (
+    totalSeats: number,
+    classKey: string,
+    color: string,
+    seatsPerRow: number,
+    groups: number[],
+    size: 'lg' | 'md' | 'sm' | 'xs',
+    startRow?: number
+  ) => {
+    const numRows = Math.ceil(totalSeats / seatsPerRow);
+    const seatLetters = getSeatLetters(groups);
+    let seatCounter = 0;
+    const sizeW: Record<string, number> = { lg: 36, md: 31, sm: 28, xs: 26 };
+
+    return (
+      <div className="flex flex-col gap-0.5">
+        {/* Seat letter header */}
+        <div className="flex items-center justify-center gap-0.5 mb-1">
+          <div className="w-6 flex-shrink-0" />
+          {groups.map((groupSize, groupIndex) => (
+            <div key={`${classKey}-hdr-${groupIndex}`} className="contents">
+              {groupIndex > 0 && <div className="w-5 flex-shrink-0" />}
+              <div className="flex gap-0.5">
+                {Array.from({ length: groupSize }).map((_, i) => {
+                  const li = groups.slice(0, groupIndex).reduce((a, b) => a + b, 0) + i;
+                  return (
+                    <div key={`ltr-${groupIndex}-${i}`} className="flex items-center justify-center" style={{ width: sizeW[size] }}>
+                      <span className="text-[9px] text-gray-500 font-mono">{seatLetters[li]}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          <div className="w-6 flex-shrink-0" />
+        </div>
+        {/* Seat rows */}
+        {Array.from({ length: numRows }).map((_, rowIndex) => {
+          const seatsInRow = Math.min(seatsPerRow, totalSeats - rowIndex * seatsPerRow);
+          const rowElements: React.ReactNode[] = [];
+          let seatInRow = 0;
+          const rowNum = (startRow || 1) + rowIndex;
+
+          rowElements.push(
+            <div key={`${classKey}-rnl-${rowIndex}`} className="w-6 flex-shrink-0 flex items-center justify-center">
+              <span className="text-[9px] text-gray-500 font-mono">{rowNum}</span>
+            </div>
+          );
+
+          groups.forEach((groupSize, groupIndex) => {
+            if (groupIndex > 0 && seatInRow < seatsInRow) {
+              rowElements.push(
+                <div key={`${classKey}-aisle-${rowIndex}-${groupIndex}`} className="w-5 flex-shrink-0 flex items-center justify-center">
+                  <div className="w-px h-3 bg-gray-700" />
+                </div>
+              );
+            }
+            const groupSeats: React.ReactNode[] = [];
+            for (let i = 0; i < groupSize && seatInRow < seatsInRow; i++) {
+              const li = groups.slice(0, groupIndex).reduce((a, b) => a + b, 0) + i;
+              groupSeats.push(renderSeat(`${classKey}-${rowIndex}-${seatCounter}`, color, size, seatLetters[li]));
+              seatCounter++;
+              seatInRow++;
+            }
+            rowElements.push(
+              <div key={`${classKey}-grp-${rowIndex}-${groupIndex}`} className="flex gap-0.5">{groupSeats}</div>
+            );
+          });
+
+          rowElements.push(
+            <div key={`${classKey}-rnr-${rowIndex}`} className="w-6 flex-shrink-0 flex items-center justify-center">
+              <span className="text-[9px] text-gray-500 font-mono">{rowNum}</span>
+            </div>
+          );
+
+          return (
+            <div key={`${classKey}-row-${rowIndex}`} className="flex items-center justify-center gap-0.5">
+              {rowElements}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   const handleSave = () => {
     onComplete({
       firstClass: seats.first,
@@ -471,6 +665,12 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
       equipmentCost: equipmentCosts.installationCost,
       monthlyEquipmentCost: equipmentCosts.monthlyCost,
       classNames,
+      cabinLayouts: {
+        first: getLayout('first').label,
+        business: getLayout('business').label,
+        premiumEconomy: getLayout('premiumEconomy').label,
+        economy: getLayout('economy').label,
+      },
     });
     toast.success('Seat configuration saved!');
     onClose(false);
@@ -480,13 +680,13 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-[95vw] w-full min-w-[1200px] bg-[#0f1420] border-[#1a1f2e] text-white p-0 overflow-hidden">
+      <DialogContent className="max-w-[1100px] w-full bg-[#0f1420] border-[#1a1f2e] text-white p-0 overflow-hidden">
         <div className="flex flex-col max-h-[90vh]">
           {/* Header */}
           <DialogHeader className="px-6 py-4 border-b border-[#1a1f2e]">
             <div className="flex items-center justify-between">
               <div>
-                <DialogTitle className="text-2xl">Seat Configuration</DialogTitle>
+                <DialogTitle className="text-2xl flex items-center gap-2">Seat Configuration <SeatConfigHelp /></DialogTitle>
                 <DialogDescription className="text-gray-400 text-sm mt-1">
                   {aircraft.manufacturer} {aircraft.model} • Total Seats: {seats.total}
                 </DialogDescription>
@@ -524,7 +724,7 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
           </DialogHeader>
 
           <div className="flex-1 overflow-y-auto">
-            <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(400px,550px)_1fr] gap-6 p-6">
+            <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(280px,420px)_280px] gap-6 p-6">
               {/* Left Panel - Stats */}
               <div className="space-y-4">
                 {/* Summary Card */}
@@ -642,7 +842,7 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
                       <div className="flex items-center justify-between">
                         <span className="text-sm text-gray-400">Installation:</span>
                         <span className="text-lg font-bold text-cyan-400 transition-all duration-300">
-                          ${(equipmentCosts.installationCost / 1000000).toFixed(2)}M
+                          ${(equipmentCosts.installationCost / 1000).toFixed(0)}k
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
@@ -731,7 +931,7 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
                                   const equipCost = config.configuration.equipmentCost;
                                   const monthlyCost = config.configuration.monthlyEquipmentCost;
                                   const costInfo = equipCost && equipCost > 0 
-                                    ? ` (Equipment: $${(equipCost / 1000000).toFixed(2)}M${monthlyCost ? ` • $${(monthlyCost / 1000).toFixed(0)}k/mo` : ''})`
+                                    ? ` (Equipment: $${(equipCost / 1000).toFixed(0)}k${monthlyCost ? ` • $${(monthlyCost / 1000).toFixed(0)}k/mo` : ''})`
                                     : '';
                                   
                                   toast.success(`Loaded: ${config.name}${costInfo}`);
@@ -971,12 +1171,66 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
               {/* Middle - Aircraft Visualization */}
               <div>
                 <Card className="bg-[#1a1f2e] border-[#2a2f3e] p-6 h-full">
-                  <h4 className="font-bold text-white mb-6">Cabin Layout</h4>
+                  <div className="flex items-center justify-between mb-4">
+                    <h4 className="font-bold text-white">Cabin Layout</h4>
+                    <div className="flex items-center gap-1.5 text-[10px] text-gray-500">
+                      <Columns3 className="w-3 h-3" />
+                      <span>{getLayout('first').label} / {getLayout('business').label} / {getLayout('premiumEconomy').label} / {getLayout('economy').label}</span>
+                    </div>
+                  </div>
+
+                  {/* Layout Selector per class */}
+                  <div className="grid grid-cols-2 gap-2 mb-4">
+                    {(['first', 'business', 'premiumEconomy', 'economy'] as const).map((classKey) => {
+                      const layouts = CABIN_LAYOUTS[classKey];
+                      const currentIdx = cabinLayouts[classKey];
+                      const cn = classNames[classKey];
+                      const classLabel = classKey === 'premiumEconomy' ? 'Prem. Eco' : classKey === 'first' ? 'First' : classKey === 'business' ? 'Business' : 'Economy';
+                      if (percentages[classKey] === 0) return null;
+                      return (
+                        <div key={classKey} className="bg-[#0d1117] rounded-lg p-2 border border-gray-800">
+                          <div className="flex items-center gap-1.5 mb-1.5">
+                            <div className="w-2 h-2 rounded-full" style={{ backgroundColor: cn.color }} />
+                            <span className="text-[10px] text-gray-400">{classLabel}</span>
+                          </div>
+                          <div className="flex gap-1 flex-wrap">
+                            {layouts.map((layout, idx) => (
+                              <button
+                                key={layout.label}
+                                onClick={() => setCabinLayouts(prev => ({ ...prev, [classKey]: idx }))}
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-all ${
+                                  idx === currentIdx
+                                    ? 'text-white border'
+                                    : 'text-gray-500 bg-gray-800/50 hover:text-gray-300 hover:bg-gray-700/50 border border-transparent'
+                                }`}
+                                style={idx === currentIdx ? {
+                                  backgroundColor: `${cn.color}20`,
+                                  borderColor: `${cn.color}60`,
+                                  color: cn.color,
+                                } : undefined}
+                                title={`${layout.type === 'wide' ? 'Wide-body' : 'Narrow-body'}: ${layout.label}`}
+                              >
+                                {layout.label}
+                                {layout.type === 'wide' && <span className="ml-0.5 opacity-50">W</span>}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                   
                   {/* Aircraft Body */}
-                  <div className="relative bg-gradient-to-b from-gray-800 to-gray-900 rounded-3xl p-8 border-4 border-gray-700">
+                  <div className="relative bg-gradient-to-b from-[#0d1117] to-[#111827] rounded-3xl p-5 border border-gray-700/50 overflow-hidden">
+                    {/* Fuselage walls */}
+                    <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-gray-600/30 to-transparent" />
+                    <div className="absolute inset-y-0 right-0 w-2 bg-gradient-to-l from-gray-600/30 to-transparent" />
                     {/* Nose */}
-                    <div className="w-full h-12 bg-gradient-to-b from-gray-700 to-gray-800 rounded-t-full mb-4" />
+                    <div className="relative w-full h-14 mb-3">
+                      <div className="absolute inset-x-4 bottom-0 h-14 bg-gradient-to-b from-gray-600/20 to-transparent rounded-t-[100%]" />
+                      <div className="absolute inset-x-[30%] top-0 h-3 bg-gray-500/10 rounded-t-full" />
+                      <div className="absolute bottom-2 left-1/2 -translate-x-1/2 text-[8px] text-gray-600 tracking-widest font-mono">COCKPIT</div>
+                    </div>
 
                     {/* Cabin Sections */}
                     <div className="space-y-4">
@@ -987,21 +1241,12 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
                             <div className="w-3 h-3 rounded-full" style={{ backgroundColor: classNames.first.color }} />
                             <span className="text-xs font-bold" style={{ color: classNames.first.color }}>{classNames.first.name.toUpperCase()} ({seats.first} seats)</span>
                           </div>
-                          <div className="grid grid-cols-4 gap-2">
-                            {Array.from({ length: Math.ceil(seats.first / 4) }).map((_, rowIndex) => (
-                              <div key={`first-${rowIndex}`} className="col-span-4 flex gap-2">
-                                {Array.from({ length: Math.min(4, seats.first - rowIndex * 4) }).map((_, seatIndex) => (
-                                  <div
-                                    key={`first-seat-${rowIndex}-${seatIndex}`}
-                                    className="flex-1 h-8 bg-amber-500/30 border-2 border-amber-500 rounded-lg flex items-center justify-center"
-                                  >
-                                    <div className="w-4 h-4 bg-amber-400 rounded" />
-                                  </div>
-                                ))}
-                              </div>
-                            ))}
+                          {renderSeatRows(seats.first, 'first', classNames.first.color, getLayout('first').seatsPerRow, getLayout('first').groups, getLayout('first').seatsPerRow <= 4 ? 'lg' : 'md', 1)}
+                          <div className="flex items-center gap-2 my-3">
+                            <div className="flex-1 h-px bg-gray-700" />
+                            <span className="text-[8px] text-gray-600 font-mono tracking-wider px-1">EXIT</span>
+                            <div className="flex-1 h-px bg-gray-700" />
                           </div>
-                          <div className="h-px bg-gray-700 my-3" />
                         </div>
                       )}
 
@@ -1012,21 +1257,12 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
                             <div className="w-3 h-3 rounded-full" style={{ backgroundColor: classNames.business.color }} />
                             <span className="text-xs font-bold" style={{ color: classNames.business.color }}>{classNames.business.name.toUpperCase()} ({seats.business} seats)</span>
                           </div>
-                          <div className="grid grid-cols-4 gap-2">
-                            {Array.from({ length: Math.ceil(seats.business / 4) }).map((_, rowIndex) => (
-                              <div key={`business-${rowIndex}`} className="col-span-4 flex gap-2">
-                                {Array.from({ length: Math.min(4, seats.business - rowIndex * 4) }).map((_, seatIndex) => (
-                                  <div
-                                    key={`business-seat-${rowIndex}-${seatIndex}`}
-                                    className="flex-1 h-7 bg-red-500/30 border-2 border-red-500 rounded-lg flex items-center justify-center"
-                                  >
-                                    <div className="w-3 h-3 bg-red-400 rounded" />
-                                  </div>
-                                ))}
-                              </div>
-                            ))}
+                          {renderSeatRows(seats.business, 'business', classNames.business.color, getLayout('business').seatsPerRow, getLayout('business').groups, getLayout('business').seatsPerRow <= 4 ? 'md' : 'sm', Math.ceil(seats.first / getLayout('first').seatsPerRow) + 1)}
+                          <div className="flex items-center gap-2 my-3">
+                            <div className="flex-1 h-px bg-gray-700" />
+                            <span className="text-[8px] text-gray-600 font-mono tracking-wider px-1">EXIT</span>
+                            <div className="flex-1 h-px bg-gray-700" />
                           </div>
-                          <div className="h-px bg-gray-700 my-3" />
                         </div>
                       )}
 
@@ -1037,21 +1273,12 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
                             <div className="w-3 h-3 rounded-full" style={{ backgroundColor: classNames.premiumEconomy.color }} />
                             <span className="text-xs font-bold" style={{ color: classNames.premiumEconomy.color }}>{classNames.premiumEconomy.name.toUpperCase()} ({seats.premiumEconomy} seats)</span>
                           </div>
-                          <div className="grid grid-cols-5 gap-1.5">
-                            {Array.from({ length: Math.ceil(seats.premiumEconomy / 5) }).map((_, rowIndex) => (
-                              <div key={`premium-${rowIndex}`} className="col-span-5 flex gap-1.5">
-                                {Array.from({ length: Math.min(5, seats.premiumEconomy - rowIndex * 5) }).map((_, seatIndex) => (
-                                  <div
-                                    key={`premium-seat-${rowIndex}-${seatIndex}`}
-                                    className="flex-1 h-6 bg-purple-500/30 border-2 border-purple-500 rounded flex items-center justify-center"
-                                  >
-                                    <div className="w-2 h-2 bg-purple-400 rounded" />
-                                  </div>
-                                ))}
-                              </div>
-                            ))}
+                          {renderSeatRows(seats.premiumEconomy, 'premium', classNames.premiumEconomy.color, getLayout('premiumEconomy').seatsPerRow, getLayout('premiumEconomy').groups, getLayout('premiumEconomy').seatsPerRow <= 6 ? 'sm' : 'xs', Math.ceil(seats.first / getLayout('first').seatsPerRow) + Math.ceil(seats.business / getLayout('business').seatsPerRow) + 1)}
+                          <div className="flex items-center gap-2 my-3">
+                            <div className="flex-1 h-px bg-gray-700" />
+                            <span className="text-[8px] text-gray-600 font-mono tracking-wider px-1">EXIT</span>
+                            <div className="flex-1 h-px bg-gray-700" />
                           </div>
-                          <div className="h-px bg-gray-700 my-3" />
                         </div>
                       )}
 
@@ -1062,26 +1289,16 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
                             <div className="w-3 h-3 rounded-full" style={{ backgroundColor: classNames.economy.color }} />
                             <span className="text-xs font-bold" style={{ color: classNames.economy.color }}>{classNames.economy.name.toUpperCase()} ({seats.economy} seats)</span>
                           </div>
-                          <div className="grid grid-cols-6 gap-1">
-                            {Array.from({ length: Math.ceil(seats.economy / 6) }).map((_, rowIndex) => (
-                              <div key={`economy-${rowIndex}`} className="col-span-6 flex gap-1">
-                                {Array.from({ length: Math.min(6, seats.economy - rowIndex * 6) }).map((_, seatIndex) => (
-                                  <div
-                                    key={`economy-seat-${rowIndex}-${seatIndex}`}
-                                    className="flex-1 h-5 bg-blue-500/30 border border-blue-500 rounded flex items-center justify-center"
-                                  >
-                                    <div className="w-1.5 h-1.5 bg-blue-400 rounded" />
-                                  </div>
-                                ))}
-                              </div>
-                            ))}
-                          </div>
+                          {renderSeatRows(seats.economy, 'economy', classNames.economy.color, getLayout('economy').seatsPerRow, getLayout('economy').groups, getLayout('economy').seatsPerRow <= 6 ? 'sm' : 'xs', Math.ceil(seats.first / getLayout('first').seatsPerRow) + Math.ceil(seats.business / getLayout('business').seatsPerRow) + Math.ceil(seats.premiumEconomy / getLayout('premiumEconomy').seatsPerRow) + 1)}
                         </div>
                       )}
                     </div>
 
                     {/* Tail */}
-                    <div className="w-full h-8 bg-gradient-to-t from-gray-700 to-gray-800 rounded-b-full mt-4" />
+                    <div className="relative w-full h-10 mt-3">
+                      <div className="absolute inset-x-4 top-0 h-10 bg-gradient-to-t from-gray-600/20 to-transparent rounded-b-[100%]" />
+                      <div className="absolute top-2 left-1/2 -translate-x-1/2 text-[8px] text-gray-600 tracking-widest font-mono">AFT</div>
+                    </div>
                   </div>
 
                   {/* Sliders */}
@@ -1286,423 +1503,138 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
                 </Card>
               </div>
 
-              {/* Right Panel - Amenities */}
+              {/* Right Panel - Amenities with Cost Badges */}
               <div>
                 <Card className="bg-[#1a1f2e] border-[#2a2f3e] p-6 h-full overflow-y-auto">
                   <div className="mb-6">
-                    <h4 className="font-bold text-white mb-2">Cabin Amenities</h4>
+                    <div className="flex items-center gap-2 mb-2">
+                      <h4 className="font-bold text-white">Cabin Amenities</h4>
+                      <IFEHelp />
+                      <IFSHelp />
+                    </div>
                     <p className="text-xs text-gray-500">
-                      Select equipment for each cabin class. Costs update in real-time.
+                      Toggle equipment per class. Cost badges show total price for your configuration.
                     </p>
                   </div>
 
-                  {/* First Class Amenities */}
-                  {percentages.first > 0 && (
-                  <div className="space-y-4 mb-6">
-                    <h5 className="text-sm font-bold flex items-center gap-2" style={{ color: classNames.first.color }}>
-                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: classNames.first.color }} />
-                      {classNames.first.name}
-                    </h5>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Tv className="w-4 h-4 text-amber-400" />
-                            <span className="text-sm text-gray-300">IFE System</span>
+                  {/* Amenity row helper component rendered inline */}
+                  {(() => {
+                    const renderAmenityRow = (
+                      icon: React.ReactNode,
+                      label: string,
+                      costLabel: string,
+                      monthlyLabel: string | null,
+                      checked: boolean,
+                      onChange: (v: boolean) => void,
+                      isEnabled: boolean,
+                    ) => {
+                      if (!isEnabled) return null;
+                      return (
+                        <div className={`flex items-center justify-between p-2.5 rounded-lg transition-all ${checked ? 'bg-cyan-500/5 border border-cyan-500/20' : 'border border-transparent hover:bg-[#0f1420]'}`}>
+                          <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                            {icon}
+                            <div className="flex-1 min-w-0">
+                              <span className="text-sm text-gray-300">{label}</span>
+                              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium ${checked ? 'bg-cyan-500/20 text-cyan-300' : 'bg-gray-800 text-gray-500'}`}>
+                                  {costLabel}
+                                </span>
+                                {monthlyLabel && (
+                                  <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium ${checked ? 'bg-purple-500/20 text-purple-300' : 'bg-gray-800 text-gray-500'}`}>
+                                    {monthlyLabel}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${(EQUIPMENT_PRICES.ife.first / 1000).toFixed(0)}k/seat • +${(EQUIPMENT_MONTHLY_COSTS.ife.first).toFixed(0)}/mo/seat
-                          </div>
+                          <Switch checked={checked} onCheckedChange={onChange} />
                         </div>
-                        <Switch
-                          checked={amenities.first.ife}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, first: { ...amenities.first, ife: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Wifi className="w-4 h-4 text-amber-400" />
-                            <span className="text-sm text-gray-300">Wi-Fi</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${(EQUIPMENT_PRICES.wifi.baseInstallation / 1000).toFixed(0)}k total • +${(EQUIPMENT_PRICES.wifi.monthlyService / 1000).toFixed(0)}k/mo
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.first.wifi}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, first: { ...amenities.first, wifi: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <UsbIcon className="w-4 h-4 text-amber-400" />
-                            <span className="text-sm text-gray-300">USB Ports</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.usb.first}/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.first.usb}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, first: { ...amenities.first, usb: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Zap className="w-4 h-4 text-amber-400" />
-                            <span className="text-sm text-gray-300">Power Outlets</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.power.first}/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.first.power}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, first: { ...amenities.first, power: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Coffee className="w-4 h-4 text-amber-400" />
-                            <span className="text-sm text-gray-300">Premium Meals</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.meals.monthlyPerSeat.first}/mo/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.first.meals}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, first: { ...amenities.first, meals: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Armchair className="w-4 h-4 text-amber-400" />
-                            <span className="text-sm text-gray-300">Extra Legroom</span>
-                          </div>
-                          <div className="text-xs text-green-500 ml-6">
-                            Free (seat spacing)
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.first.extraLegroom}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, first: { ...amenities.first, extraLegroom: checked } })}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                  )}
+                      );
+                    };
 
-                  {/* Business Class Amenities */}
-                  {percentages.business > 0 && (
-                  <div className="space-y-4 mb-6 pt-6 border-t border-[#2a2f3e]">
-                    <h5 className="text-sm font-bold flex items-center gap-2" style={{ color: classNames.business.color }}>
-                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: classNames.business.color }} />
-                      {classNames.business.name}
-                    </h5>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Tv className="w-4 h-4 text-red-400" />
-                            <span className="text-sm text-gray-300">IFE System</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${(EQUIPMENT_PRICES.ife.business / 1000).toFixed(0)}k/seat • +${EQUIPMENT_MONTHLY_COSTS.ife.business}/mo/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.business.ife}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, business: { ...amenities.business, ife: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Wifi className="w-4 h-4 text-red-400" />
-                            <span className="text-sm text-gray-300">Wi-Fi</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            Included above
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.business.wifi}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, business: { ...amenities.business, wifi: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <UsbIcon className="w-4 h-4 text-red-400" />
-                            <span className="text-sm text-gray-300">USB Ports</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.usb.business}/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.business.usb}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, business: { ...amenities.business, usb: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Zap className="w-4 h-4 text-red-400" />
-                            <span className="text-sm text-gray-300">Power Outlets</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.power.business}/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.business.power}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, business: { ...amenities.business, power: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Coffee className="w-4 h-4 text-red-400" />
-                            <span className="text-sm text-gray-300">Premium Meals</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.meals.monthlyPerSeat.business}/mo/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.business.meals}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, business: { ...amenities.business, meals: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Armchair className="w-4 h-4 text-red-400" />
-                            <span className="text-sm text-gray-300">Extra Legroom</span>
-                          </div>
-                          <div className="text-xs text-green-500 ml-6">
-                            Free (seat spacing)
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.business.extraLegroom}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, business: { ...amenities.business, extraLegroom: checked } })}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                  )}
+                    // Check if Wi-Fi is already enabled by any class
+                    const hasAnyWifi = amenities.first.wifi || amenities.business.wifi || amenities.premiumEconomy.wifi || amenities.economy.wifi;
 
-                  {/* Premium Economy Amenities */}
-                  {percentages.premiumEconomy > 0 && (
-                  <div className="space-y-4 mb-6 pt-6 border-t border-[#2a2f3e]">
-                    <h5 className="text-sm font-bold flex items-center gap-2" style={{ color: classNames.premiumEconomy.color }}>
-                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: classNames.premiumEconomy.color }} />
-                      {classNames.premiumEconomy.name}
-                    </h5>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Tv className="w-4 h-4 text-purple-400" />
-                            <span className="text-sm text-gray-300">IFE System</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${(EQUIPMENT_PRICES.ife.premiumEconomy / 1000).toFixed(0)}k/seat • +${EQUIPMENT_MONTHLY_COSTS.ife.premiumEconomy}/mo/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.premiumEconomy.ife}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, premiumEconomy: { ...amenities.premiumEconomy, ife: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Wifi className="w-4 h-4 text-purple-400" />
-                            <span className="text-sm text-gray-300">Wi-Fi</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            Included above
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.premiumEconomy.wifi}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, premiumEconomy: { ...amenities.premiumEconomy, wifi: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <UsbIcon className="w-4 h-4 text-purple-400" />
-                            <span className="text-sm text-gray-300">USB Ports</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.usb.premiumEconomy}/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.premiumEconomy.usb}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, premiumEconomy: { ...amenities.premiumEconomy, usb: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Zap className="w-4 h-4 text-purple-400" />
-                            <span className="text-sm text-gray-300">Power Outlets</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.power.premiumEconomy}/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.premiumEconomy.power}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, premiumEconomy: { ...amenities.premiumEconomy, power: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Coffee className="w-4 h-4 text-purple-400" />
-                            <span className="text-sm text-gray-300">Premium Meals</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.meals.monthlyPerSeat.premiumEconomy}/mo/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.premiumEconomy.meals}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, premiumEconomy: { ...amenities.premiumEconomy, meals: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Armchair className="w-4 h-4 text-purple-400" />
-                            <span className="text-sm text-gray-300">Extra Legroom</span>
-                          </div>
-                          <div className="text-xs text-green-500 ml-6">
-                            Free (seat spacing)
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.premiumEconomy.extraLegroom}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, premiumEconomy: { ...amenities.premiumEconomy, extraLegroom: checked } })}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                  )}
+                    const classEntries = [
+                      { key: 'first', seatCount: seats.first, pct: percentages.first, classColor: classNames.first.color, className: classNames.first.name, amenity: amenities.first, setAmenity: (a: typeof amenities.first) => setAmenities({ ...amenities, first: a }), iconColor: 'text-amber-400', priceKey: 'first' as const },
+                      { key: 'business', seatCount: seats.business, pct: percentages.business, classColor: classNames.business.color, className: classNames.business.name, amenity: amenities.business, setAmenity: (a: typeof amenities.business) => setAmenities({ ...amenities, business: a }), iconColor: 'text-red-400', priceKey: 'business' as const },
+                      { key: 'premiumEconomy', seatCount: seats.premiumEconomy, pct: percentages.premiumEconomy, classColor: classNames.premiumEconomy.color, className: classNames.premiumEconomy.name, amenity: amenities.premiumEconomy, setAmenity: (a: typeof amenities.premiumEconomy) => setAmenities({ ...amenities, premiumEconomy: a }), iconColor: 'text-purple-400', priceKey: 'premiumEconomy' as const },
+                      { key: 'economy', seatCount: seats.economy, pct: percentages.economy, classColor: classNames.economy.color, className: classNames.economy.name, amenity: amenities.economy, setAmenity: (a: typeof amenities.economy) => setAmenities({ ...amenities, economy: a }), iconColor: 'text-blue-400', priceKey: 'economy' as const },
+                    ];
 
-                  {/* Economy Class Amenities */}
-                  {percentages.economy > 0 && (
-                  <div className="space-y-4 pt-6 border-t border-[#2a2f3e]">
-                    <h5 className="text-sm font-bold flex items-center gap-2" style={{ color: classNames.economy.color }}>
-                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: classNames.economy.color }} />
-                      {classNames.economy.name}
-                    </h5>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Tv className="w-4 h-4 text-blue-400" />
-                            <span className="text-sm text-gray-300">IFE System</span>
+                    const formatCost = (amount: number) => {
+                      if (amount >= 1000) return `+$${(amount / 1000).toFixed(0)}k`;
+                      return `+$${amount}`;
+                    };
+
+                    return classEntries.filter(c => c.pct > 0).map((cls, idx) => {
+                      const isCollapsed = collapsedClasses[cls.key] ?? false;
+                      return (
+                      <div key={cls.key} className={`${idx > 0 ? 'pt-5 mt-5 border-t border-[#2a2f3e]' : ''}`}>
+                        <button
+                          type="button"
+                          onClick={() => setCollapsedClasses(prev => ({ ...prev, [cls.key]: !prev[cls.key] }))}
+                          className="flex items-center justify-between w-full cursor-pointer hover:opacity-80 transition-opacity mb-3"
+                        >
+                          <h5 className="text-sm font-bold flex items-center gap-2" style={{ color: cls.classColor }}>
+                            <div className="w-3 h-3 rounded-full" style={{ backgroundColor: cls.classColor }} />
+                            {cls.className}
+                          </h5>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-gray-500">{cls.seatCount} seats</span>
+                            <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform duration-200 ${isCollapsed ? '-rotate-90' : ''}`} />
                           </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${(EQUIPMENT_PRICES.ife.economy / 1000).toFixed(0)}k/seat • +${EQUIPMENT_MONTHLY_COSTS.ife.economy}/mo/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.economy.ife}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, economy: { ...amenities.economy, ife: checked } })}
-                        />
+                        </button>
+                        {!isCollapsed && <div className="space-y-1">
+                          {renderAmenityRow(
+                            <Tv className={`w-4 h-4 ${cls.iconColor} flex-shrink-0`} />,
+                            'IFE System',
+                            formatCost(EQUIPMENT_PRICES.ife[cls.priceKey] * cls.seatCount),
+                            `+$${(EQUIPMENT_MONTHLY_COSTS.ife[cls.priceKey] * cls.seatCount / 1000).toFixed(1)}k/mo`,
+                            cls.amenity.ife,
+                            (v) => cls.setAmenity({ ...cls.amenity, ife: v }),
+                            true,
+                          )}
+                          {renderAmenityRow(
+                            <Wifi className={`w-4 h-4 ${cls.iconColor} flex-shrink-0`} />,
+                            'Wi-Fi',
+                            !hasAnyWifi || cls.amenity.wifi ? formatCost(EQUIPMENT_PRICES.wifi.baseInstallation) : 'Shared',
+                            `+$${(EQUIPMENT_PRICES.wifi.monthlyService / 1000).toFixed(0)}k/mo`,
+                            cls.amenity.wifi,
+                            (v) => cls.setAmenity({ ...cls.amenity, wifi: v }),
+                            true,
+                          )}
+                          {renderAmenityRow(
+                            <UsbIcon className={`w-4 h-4 ${cls.iconColor} flex-shrink-0`} />,
+                            'USB Ports',
+                            formatCost(EQUIPMENT_PRICES.usb[cls.priceKey] * cls.seatCount),
+                            null,
+                            cls.amenity.usb,
+                            (v) => cls.setAmenity({ ...cls.amenity, usb: v }),
+                            true,
+                          )}
+                          {renderAmenityRow(
+                            <Zap className={`w-4 h-4 ${cls.iconColor} flex-shrink-0`} />,
+                            'Power Outlets',
+                            formatCost(EQUIPMENT_PRICES.power[cls.priceKey] * cls.seatCount),
+                            null,
+                            cls.amenity.power,
+                            (v) => cls.setAmenity({ ...cls.amenity, power: v }),
+                            true,
+                          )}
+                          {renderAmenityRow(
+                            <Armchair className={`w-4 h-4 ${cls.iconColor} flex-shrink-0`} />,
+                            'Extra Legroom',
+                            'Free',
+                            null,
+                            cls.amenity.extraLegroom,
+                            (v) => cls.setAmenity({ ...cls.amenity, extraLegroom: v }),
+                            true,
+                          )}
+                        </div>}
                       </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Wifi className="w-4 h-4 text-blue-400" />
-                            <span className="text-sm text-gray-300">Wi-Fi</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            Included above
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.economy.wifi}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, economy: { ...amenities.economy, wifi: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <UsbIcon className="w-4 h-4 text-blue-400" />
-                            <span className="text-sm text-gray-300">USB Ports</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.usb.economy}/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.economy.usb}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, economy: { ...amenities.economy, usb: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Zap className="w-4 h-4 text-blue-400" />
-                            <span className="text-sm text-gray-300">Power Outlets</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.power.economy}/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.economy.power}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, economy: { ...amenities.economy, power: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Coffee className="w-4 h-4 text-blue-400" />
-                            <span className="text-sm text-gray-300">Premium Meals</span>
-                          </div>
-                          <div className="text-xs text-gray-500 ml-6">
-                            ${EQUIPMENT_PRICES.meals.monthlyPerSeat.economy}/mo/seat
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.economy.meals}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, economy: { ...amenities.economy, meals: checked } })}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Armchair className="w-4 h-4 text-blue-400" />
-                            <span className="text-sm text-gray-300">Extra Legroom</span>
-                          </div>
-                          <div className="text-xs text-green-500 ml-6">
-                            Free (seat spacing)
-                          </div>
-                        </div>
-                        <Switch
-                          checked={amenities.economy.extraLegroom}
-                          onCheckedChange={(checked) => setAmenities({ ...amenities, economy: { ...amenities.economy, extraLegroom: checked } })}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                  )}
+                    );});
+                  })()}
                 </Card>
               </div>
             </div>
@@ -1782,25 +1714,69 @@ export function SeatConfigurationModal({ isOpen, onClose, aircraft, purchaseType
             </div>
           )}
 
-          {/* Footer */}
-          <div className="px-6 py-4 border-t border-[#1a1f2e] flex justify-end gap-3">
-            <Button variant="outline" onClick={() => onClose(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => setShowSaveDialog(true)}
-              className="border-cyan-500/50 text-cyan-400 hover:bg-cyan-500/10"
-            >
-              <Save className="w-4 h-4 mr-2" />
-              Save as Template
-            </Button>
-            <Button 
-              onClick={handleSave}
-              className="bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700"
-            >
-              Save Configuration
-            </Button>
+          {/* Footer with Total Cost Summary */}
+          <div className="px-6 py-4 border-t border-[#1a1f2e] space-y-4">
+            {/* Total Cost Breakdown */}
+            <div className="bg-gradient-to-r from-[#0a0e1a] to-[#0f1420] rounded-xl p-4 border border-cyan-500/20">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+                {aircraft?.purchasePrice != null && (
+                  <div>
+                    <div className="text-xs text-gray-500 mb-0.5">Base Aircraft</div>
+                    <div className="text-sm font-bold text-white">
+                      ${(aircraft.purchasePrice / 1000000).toFixed(1)}M
+                    </div>
+                  </div>
+                )}
+                <div>
+                  <div className="text-xs text-gray-500 mb-0.5">Equipment Install</div>
+                  <div className={`text-sm font-bold ${equipmentCosts.installationCost > 0 ? 'text-cyan-400' : 'text-gray-600'}`}>
+                    {equipmentCosts.installationCost > 0 ? `+$${(equipmentCosts.installationCost / 1000).toFixed(0)}k` : '$0'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-gray-500 mb-0.5">Monthly Costs</div>
+                  <div className={`text-sm font-bold ${equipmentCosts.monthlyCost > 0 ? 'text-purple-400' : 'text-gray-600'}`}>
+                    {equipmentCosts.monthlyCost > 0 ? `$${(equipmentCosts.monthlyCost / 1000).toFixed(1)}k/mo` : '$0/mo'}
+                  </div>
+                </div>
+                <div className="bg-gradient-to-br from-cyan-500/10 to-purple-500/10 rounded-lg px-3 py-1.5 border border-cyan-500/30">
+                  <div className="text-xs text-cyan-300 mb-0.5">Total Purchase</div>
+                  <div className="text-lg font-bold text-white">
+                    ${(((aircraft?.purchasePrice || 0) + equipmentCosts.installationCost) / 1000000).toFixed(2)}M
+                  </div>
+                </div>
+              </div>
+              {equipmentCosts.installationCost > 0 && (
+                <div className="flex items-center gap-2 text-xs text-gray-500">
+                  <DollarSign className="w-3 h-3" />
+                  <span>Equipment cost will be added to the aircraft purchase price</span>
+                </div>
+              )}
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex justify-end gap-3">
+              <Button variant="outline" onClick={() => onClose(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setShowSaveDialog(true)}
+                className="border-cyan-500/50 text-cyan-400 hover:bg-cyan-500/10"
+              >
+                <Save className="w-4 h-4 mr-2" />
+                Save as Template
+              </Button>
+              <Button 
+                onClick={handleSave}
+                className="bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700"
+              >
+                {aircraft?.purchasePrice != null 
+                  ? `Confirm — $${(((aircraft.purchasePrice || 0) + equipmentCosts.installationCost) / 1000000).toFixed(2)}M`
+                  : 'Save Configuration'
+                }
+              </Button>
+            </div>
           </div>
         </div>
       </DialogContent>

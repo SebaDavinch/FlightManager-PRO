@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { FinancesHelp } from "../components/GameHelpTooltip";
 import { Card } from "../components/ui/card";
 import { useGame } from "../contexts/GameContext";
 import { TrendingUp, TrendingDown, DollarSign, Calendar, Plane, Users, Coffee, Monitor } from "lucide-react";
@@ -6,79 +6,33 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 
 export function Finances() {
   const { gameState } = useGame();
-  const [earnings, setEarnings] = useState<Array<{ label: string; income: number; expenses: number; profit: number }>>([]);
-  const [dailyIncome, setDailyIncome] = useState(0);
-  const [dailyExpenses, setDailyExpenses] = useState(0);
-  const [dailyProfit, setDailyProfit] = useState(0);
 
-  useEffect(() => {
-    let mounted = true;
-    const loadDashboard = async () => {
-      try {
-        const currentAirlineRaw = localStorage.getItem('currentAirline');
-        const currentServer = localStorage.getItem('currentServer');
-        const currentAirline = currentAirlineRaw ? JSON.parse(currentAirlineRaw) : null;
-        if (!currentAirline?.id) {
-          return;
-        }
+  const monthlyData = [
+    { month: 'Jan', revenue: 4200000, expenses: 3800000, profit: 400000 },
+    { month: 'Feb', revenue: 4500000, expenses: 3850000, profit: 650000 },
+    { month: 'Mar', revenue: 4800000, expenses: 3900000, profit: 900000 },
+    { month: 'Apr', revenue: 5100000, expenses: 3950000, profit: 1150000 },
+    { month: 'May', revenue: 5400000, expenses: 4000000, profit: 1400000 },
+    { month: 'Jun', revenue: 5700000, expenses: 4100000, profit: 1600000 },
+  ];
 
-        const query = new URLSearchParams({
-          airline_id: String(currentAirline.id),
-          world_id: String(currentServer || gameState.server || ''),
-        });
-        const response = await fetch(`/api/v2/dashboard?${query.toString()}`);
-        if (!response.ok) {
-          throw new Error(`Status ${response.status}`);
-        }
-        const data = await response.json();
-        if (!mounted) return;
-
-        const loadedEarnings = (data?.earnings || []).map((row: any) => ({
-          label: row.label || `${row.day}.${row.month}`,
-          income: Number(row.income || 0),
-          expenses: Number(row.expenses || 0),
-          profit: Number(row.profit || 0),
-        }));
-
-        setEarnings(loadedEarnings);
-        setDailyIncome(Number(data?.stats?.dailyIncome || 0));
-        setDailyExpenses(Number(data?.stats?.dailyExpenses || 0));
-        setDailyProfit(Number(data?.stats?.dailyProfit || 0));
-      } catch (error) {
-        console.error('Failed to load financial dashboard data', error);
-      }
-    };
-
-    loadDashboard();
-    return () => {
-      mounted = false;
-    };
-  }, [gameState.server]);
-
-  const monthlyData = useMemo(
-    () => (earnings.length ? earnings.map((e) => ({ month: e.label, revenue: e.income, expenses: e.expenses, profit: e.profit })) : [
-      { month: 'N/A', revenue: 0, expenses: 0, profit: 0 },
-    ]),
-    [earnings]
-  );
-
-  const expenseBreakdown = useMemo(() => {
-    const total = Math.max(1, dailyExpenses);
-    return [
-      { category: 'Fuel', amount: Math.round(total * 0.46), percentage: 46 },
-      { category: 'Staff', amount: Math.round(total * 0.24), percentage: 24 },
-      { category: 'Maintenance', amount: Math.round(total * 0.17), percentage: 17 },
-      { category: 'Airport Fees', amount: Math.round(total * 0.09), percentage: 9 },
-      { category: 'Insurance', amount: Math.round(total * 0.04), percentage: 4 },
-    ];
-  }, [dailyExpenses]);
+  const expenseBreakdown = [
+    { category: 'Fuel', amount: 180000, percentage: 46 },
+    { category: 'Staff', amount: 95000, percentage: 24 },
+    { category: 'Maintenance', amount: 65000, percentage: 17 },
+    { category: 'Airport Fees', amount: 35000, percentage: 9 },
+    { category: 'Insurance', amount: 14683, percentage: 4 },
+  ];
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold text-white">Financial Overview</h1>
-        <p className="text-gray-400 mt-1">Monitor your airline's financial performance and projections</p>
+      <div className="flex items-center gap-2">
+        <div>
+          <h1 className="text-3xl font-bold text-white">Financial Overview</h1>
+          <p className="text-gray-400 mt-1">Monitor your airline's financial performance and projections</p>
+        </div>
+        <FinancesHelp />
       </div>
 
       {/* Financial Summary */}
@@ -111,7 +65,7 @@ export function Finances() {
           <div>
             <p className="text-sm text-gray-400 mb-1">Monthly Revenue</p>
             <p className="text-2xl font-bold text-white">
-              ${(dailyIncome * 30 / 1000000).toFixed(2)}M
+              ${(gameState.dailyProfit * 30 / 1000000).toFixed(2)}M
             </p>
             <p className="text-xs text-gray-400 mt-2">
               Projected for this month
@@ -128,7 +82,7 @@ export function Finances() {
           <div>
             <p className="text-sm text-gray-400 mb-1">Monthly Expenses</p>
             <p className="text-2xl font-bold text-white">
-              ${(dailyExpenses * 30 / 1000000).toFixed(2)}M
+              ${(gameState.dailyExpenses * 30 / 1000000).toFixed(2)}M
             </p>
             <p className="text-xs text-gray-400 mt-2">
               Average operational costs
@@ -145,7 +99,7 @@ export function Finances() {
           <div>
             <p className="text-sm text-gray-400 mb-1">Net Profit</p>
             <p className="text-2xl font-bold text-cyan-400">
-              ${((dailyProfit) * 30 / 1000000).toFixed(2)}M
+              ${((gameState.dailyProfit - gameState.dailyExpenses) * 30 / 1000000).toFixed(2)}M
             </p>
             <p className="text-xs text-gray-400 mt-2">
               This month's projection
@@ -220,7 +174,7 @@ export function Finances() {
           <div className="mt-4">
             <div className="text-sm text-gray-400">Total Daily Expenses</div>
             <div className="text-xl font-bold text-red-400">
-              ${dailyExpenses.toLocaleString()}
+              ${gameState.dailyExpenses.toLocaleString()}
             </div>
           </div>
         </Card>
@@ -239,7 +193,7 @@ export function Finances() {
               </div>
               <div className="text-right">
                 <div className="text-green-400 font-bold">+$485,000</div>
-                <div className="text-xs text-gray-400">{dailyIncome > 0 ? `${Math.round((dailyIncome / Math.max(1, dailyIncome + 83600)) * 100)}%` : '0%'}</div>
+                <div className="text-xs text-gray-400">84%</div>
               </div>
             </div>
 
@@ -307,7 +261,7 @@ export function Finances() {
           <div className="bg-[#0f1420]/50 rounded-lg p-4">
             <div className="text-sm text-gray-400 mb-2">Projected Annual Revenue</div>
             <div className="text-2xl font-bold text-purple-400">
-              ${((dailyIncome * 365) / 1000000).toFixed(1)}M
+              ${((gameState.dailyProfit * 365) / 1000000).toFixed(1)}M
             </div>
             <div className="flex items-center gap-1 mt-2">
               <TrendingUp className="w-3 h-3 text-green-400" />

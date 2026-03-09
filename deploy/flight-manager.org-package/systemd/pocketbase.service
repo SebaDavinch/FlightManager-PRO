@@ -1,0 +1,16 @@
+[Unit]
+Description=PocketBase Service (Flight Manager)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=__APP_ROOT__/pocketbase
+EnvironmentFile=-__APP_ROOT__/pocketbase/.env
+ExecStart=__APP_ROOT__/pocketbase/pocketbase serve --http=127.0.0.1:8090 --dir=__APP_ROOT__/pocketbase/pb_data
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

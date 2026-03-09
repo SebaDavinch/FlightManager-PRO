@@ -69,22 +69,43 @@ export function useAvailabilityCheck(
     return () => clearTimeout(timeoutId);
   }, [value, checkType, debounceMs]);
 
-  const checkAvailability = async (val: string, type: 'email' | 'nickname' | 'iata' | 'icao') => {
-    try {
-      const query = new URLSearchParams({ type, value: val });
-      const response = await fetch(`/api/check?${query.toString()}`);
-      if (!response.ok) {
-        throw new Error(`Status ${response.status}`);
+  const checkAvailability = (val: string, type: 'email' | 'nickname' | 'iata' | 'icao') => {
+    // Simulate async check - in real app this would be an API call
+    setTimeout(() => {
+      let taken = false;
+
+      switch (type) {
+        case 'email': {
+          const savedAccountsStr = localStorage.getItem('accounts');
+          const accounts = savedAccountsStr ? JSON.parse(savedAccountsStr) : [];
+          taken = accounts.some((acc: any) => acc.email.toLowerCase() === val.toLowerCase());
+          break;
+        }
+        case 'nickname': {
+          const savedAccountsStr = localStorage.getItem('accounts');
+          const accounts = savedAccountsStr ? JSON.parse(savedAccountsStr) : [];
+          taken = accounts.some((acc: any) => acc.nickname.toLowerCase() === val.toLowerCase());
+          break;
+        }
+        case 'iata': {
+          const savedAirlinesStr = localStorage.getItem('savedAirlines');
+          const airlines = savedAirlinesStr ? JSON.parse(savedAirlinesStr) : [];
+          taken = airlines.some((airline: any) => airline.airline.iata === val.toUpperCase());
+          break;
+        }
+        case 'icao': {
+          const savedAirlinesStr = localStorage.getItem('savedAirlines');
+          const airlines = savedAirlinesStr ? JSON.parse(savedAirlinesStr) : [];
+          taken = airlines.some((airline: any) => airline.airline.icao === val.toUpperCase());
+          break;
+        }
       }
 
-      const data = await response.json();
-      const available = Boolean(data?.available);
-
-      setIsAvailable(available);
+      setIsAvailable(!taken);
       setIsChecking(false);
-      setStatus(available ? 'available' : 'unavailable');
-
-      if (!available) {
+      setStatus(taken ? 'unavailable' : 'available');
+      
+      if (taken) {
         switch (type) {
           case 'email':
             setMessage('This email is already registered');
@@ -115,12 +136,7 @@ export function useAvailabilityCheck(
             break;
         }
       }
-    } catch (error) {
-      setIsAvailable(null);
-      setIsChecking(false);
-      setStatus('idle');
-      setMessage('Unable to check availability right now');
-    }
+    }, 300); // Simulate network delay
   };
 
   return { isAvailable, isChecking, message, status };

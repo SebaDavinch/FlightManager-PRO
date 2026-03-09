@@ -1,5 +1,4 @@
 export interface Airport {
-  id?: string;
   code: string;
   name: string;
   city: string;
@@ -82,45 +81,3 @@ export const continents = [
 ];
 
 export const countries = Array.from(new Set(airports.map(a => a.country))).sort();
-
-// Try loading airports from backend PocketBase collection. If successful,
-// replace the exported `airports` array in-place so components keep references.
-(function loadRemoteAirports() {
-  try {
-    fetch('/api/airports')
-      .then(res => {
-        if (!res.ok) throw new Error('network');
-        return res.json();
-      })
-      .then((data: any[]) => {
-        if (!Array.isArray(data) || data.length === 0) return;
-        airports.length = 0;
-        for (const a of data) {
-          airports.push({
-            id: a.id || null,
-            code: a.iata_code || a.iata || a.code || '',
-            name: a.name || '',
-            city: a.city || '',
-            country: a.country || '',
-            continent: a.continent || '',
-            lat: a.lat !== undefined && a.lat !== null ? Number(a.lat) : 0,
-            lng: a.lon !== undefined && a.lon !== null ? Number(a.lon) : 0,
-          });
-        }
-        // update countries list if needed
-        try {
-          const newCountries = Array.from(new Set(airports.map(a => a.country))).sort();
-          countries.length = 0;
-          for (const c of newCountries) countries.push(c);
-        } catch (e) {
-          // ignore
-        }
-        console.info('airports: loaded from backend, count=', airports.length);
-      })
-      .catch(() => {
-        // keep local static list on any error
-      });
-  } catch (e) {
-    // ignore
-  }
-})();

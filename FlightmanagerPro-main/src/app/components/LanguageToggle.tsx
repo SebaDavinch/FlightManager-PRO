@@ -38,15 +38,15 @@ export function LanguageToggle() {
       {/* Current Language Button */}
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-800/50 border border-gray-700/50 hover:border-cyan-500/30 hover:bg-gray-800/70 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/30"
+        className="flex items-center gap-1 px-2 py-1 rounded-lg bg-gray-800/50 border border-gray-700/50 hover:border-cyan-500/30 hover:bg-gray-800/70 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/30"
         aria-label="Change language"
       >
-        <span className="text-base leading-none">{currentLanguage.flag}</span>
-        <span className="text-xs font-semibold text-gray-300 uppercase">
+        <span className="text-xs flex items-center" style={{ height: '14px', lineHeight: '14px' }}>{currentLanguage.flag}</span>
+        <span className="text-[11px] font-semibold text-gray-300 uppercase flex items-center" style={{ height: '14px', lineHeight: '14px' }}>
           {currentLanguage.code}
         </span>
         <ChevronDown 
-          className={`w-3 h-3 text-gray-400 transition-transform duration-200 ${
+          className={`w-2.5 h-2.5 text-gray-400 transition-transform duration-200 ${
             isOpen ? 'rotate-180' : ''
           }`}
         />

@@ -1,5 +1,4 @@
 import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
 import { Plane, Users, MapPin, Gauge, DollarSign, Calendar, Wrench, Clock, Settings, AlertTriangle, Activity, Package } from 'lucide-react';
 import { Card } from './ui/card';
 import { Badge } from './ui/badge';
@@ -13,16 +12,33 @@ const aircraftImages: Record<string, string> = {
   'Boeing 737': 'https://images.unsplash.com/photo-1685873781030-b24e44dc3cda?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Boeing 787': 'https://images.unsplash.com/photo-1717258679609-08aaf5bbe3cd?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Boeing 777': 'https://images.unsplash.com/photo-1767868280592-90e34c041fd6?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
+  'Boeing 747': 'https://images.unsplash.com/photo-1739584171292-3a53d4fe6440?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
+  'Boeing 767': 'https://images.unsplash.com/photo-1601172449745-ec49ac55ae13?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A320': 'https://images.unsplash.com/photo-1724600821056-8088d8140373?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A321': 'https://images.unsplash.com/photo-1698765735124-5306192d6afb?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A330': 'https://images.unsplash.com/photo-1758813071125-d9677b4b5440?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A350': 'https://images.unsplash.com/photo-1756182680486-77d633e3e6a5?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Airbus A380': 'https://images.unsplash.com/photo-1542450358-d9a5550f504c?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
+  'Bombardier CRJ': 'https://images.unsplash.com/photo-1767486842699-a72cfc2b4dc5?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
+  'Embraer E195': 'https://images.unsplash.com/photo-1562368352-38198e13b24c?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
   'Default': 'https://images.unsplash.com/photo-1765061042123-b7b42d9f4366?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080',
 };
 
 // Получить URL изображения самолета
 const getAircraftImage = (manufacturer: string, model: string): string => {
+  // Try exact manufacturer + model family first (e.g. "Boeing 747")
+  const modelFamily = model.split('-')[0].replace(/[^A-Za-z0-9 ]/g, '');
+  const exactKey = `${manufacturer} ${modelFamily}`;
+  if (aircraftImages[exactKey]) return aircraftImages[exactKey];
+  
+  // Try manufacturer prefix (e.g. "Boeing 737" from "737-800BCF")
+  const numericPart = model.match(/\d{3}/)?.[0];
+  if (numericPart) {
+    const numKey = `${manufacturer} ${numericPart}`;
+    if (aircraftImages[numKey]) return aircraftImages[numKey];
+  }
+  
+  // Fallback to generic manufacturer key
   const key = `${manufacturer} ${model.split('-')[0]}`;
   if (aircraftImages[key]) return aircraftImages[key];
   return aircraftImages['Default'];
@@ -60,28 +76,9 @@ interface AircraftCardProps {
 }
 
 export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute, onGround, onMaintain, onSeatConfiguration }: AircraftCardProps) {
-  const [pbData, setPbData] = useState<any | null>(null);
-
-  useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const res = await fetch(`/api/pb/collections/aircraft_world/records/${aircraft.id}`);
-        if (!res.ok) return;
-        const json = await res.json();
-        const record = json?.record || json;
-        if (mounted && record) setPbData(record);
-      } catch (err) {
-        // ignore
-      }
-    })();
-    return () => { mounted = false; };
-  }, [aircraft.id]);
-
-  const a = { ...aircraft, ...(pbData || {}) };
   // Calculate lifecycle status if not provided
-  const lifecycleStatus = a.lifecycleStatus || getLifecycleStatus(a.age, a.condition);
-  const efficiency = a.efficiency || calculateEfficiency(a.age);
+  const lifecycleStatus = aircraft.lifecycleStatus || getLifecycleStatus(aircraft.age, aircraft.condition);
+  const efficiency = aircraft.efficiency || calculateEfficiency(aircraft.age);
   const lifecycleColor = getStatusColor(lifecycleStatus);
   const lifecycleBgColor = getStatusBgColor(lifecycleStatus);
   const lifecycleLabel = getLocalizedStatus(lifecycleStatus, 'en');
@@ -139,9 +136,8 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
     return gradients[manufacturer] || 'from-gray-500 via-gray-600 to-slate-600';
   };
 
-  const statusConfig = getStatusConfig(a.status);
-  const conditionConfig = getConditionConfig(a.condition);
-  const isFlying = Boolean(a.current_route || a.assignedRoute || a.status === 'in-flight');
+  const statusConfig = getStatusConfig(aircraft.status);
+  const conditionConfig = getConditionConfig(aircraft.condition);
 
   return (
     <motion.div
@@ -149,17 +145,10 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3, delay: index * 0.05 }}
       whileHover={{ y: -4, transition: { duration: 0.2 } }}
-      onClick={() => onViewDetails?.(a.id)}
+      onClick={() => onViewDetails?.(aircraft.id)}
       className="cursor-pointer"
     >
       <Card className="group relative bg-gradient-to-br from-[#0a0d14] via-[#0f1420] to-[#0a0d14] border-[#1a1f2e] overflow-hidden hover:border-cyan-500/40 transition-all duration-300">
-        {/* Flying badge */}
-        {isFlying && (
-          <div className="absolute top-4 right-4 z-30 flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-600/90 text-white text-xs font-semibold shadow-lg">
-            <Plane className="w-3.5 h-3.5" />
-            In Flight
-          </div>
-        )}
         {/* Background Aircraft Image */}
         <div className="absolute inset-0 overflow-hidden">
           <ImageWithFallback
@@ -203,15 +192,15 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
               {/* Aircraft Info */}
               <div>
                 <h3 className="text-xl font-bold text-white mb-1 tracking-tight">
-                  {a.manufacturer} {a.model}
+                  {aircraft.manufacturer} {aircraft.model}
                 </h3>
                 <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="text-xs font-medium border-cyan-500/40 text-cyan-300 bg-cyan-500/10">
-                    {a.variant}
+                  <Badge variant="outline" className="text-xs font-medium border-cyan-500/40 text-cyan-300 bg-cyan-500/10">
+                    {aircraft.variant}
                   </Badge>
                   <div className="flex items-center gap-1.5 text-xs text-gray-500">
                     <Calendar className="w-3 h-3" />
-                    <span>{a.age} {a.age === 1 ? 'year' : 'years'}</span>
+                    <span>{aircraft.age} {aircraft.age === 1 ? 'year' : 'years'}</span>
                   </div>
                 </div>
               </div>
@@ -241,7 +230,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
             {/* Capacity - Shows seats for passenger or cargo weight for cargo aircraft */}
             <div className="flex items-center gap-3 p-3 rounded-xl bg-[#141927]/50 border border-[#1a1f2e] hover:border-cyan-500/20 transition-colors">
               <div className={`w-10 h-10 rounded-lg bg-gradient-to-br ${aircraft.aircraftType === 'cargo' ? 'from-orange-500/20 to-orange-600/10 border-orange-500/20' : 'from-violet-500/20 to-violet-600/10 border-violet-500/20'} border flex items-center justify-center`}>
-                {a.aircraftType === 'cargo' ? (
+                {aircraft.aircraftType === 'cargo' ? (
                   <Package className="w-5 h-5 text-orange-400" />
                 ) : (
                   <Users className="w-5 h-5 text-violet-400" />
@@ -249,12 +238,12 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
               </div>
               <div>
                 <div className="text-xs text-gray-500 mb-0.5">
-                  {a.aircraftType === 'cargo' ? 'Cargo Capacity' : 'Capacity'}
+                  {aircraft.aircraftType === 'cargo' ? 'Cargo Capacity' : 'Capacity'}
                 </div>
                 <div className="text-sm font-bold text-white">
-                  {a.aircraftType === 'cargo' && a.cargoCapability
-                    ? `${(a.cargoCapability.maxWeight / 1000).toFixed(1)} tons`
-                    : `${a.seats} seats`}
+                  {aircraft.aircraftType === 'cargo' && aircraft.cargoCapability
+                    ? `${(aircraft.cargoCapability.maxWeight / 1000).toFixed(1)} tons`
+                    : `${aircraft.seats} seats`}
                 </div>
               </div>
             </div>
@@ -265,7 +254,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
               </div>
               <div>
                 <div className="text-xs text-gray-500 mb-0.5">Range</div>
-                <div className="text-sm font-bold text-white">{a.range.toLocaleString()} km</div>
+                <div className="text-sm font-bold text-white">{aircraft.range.toLocaleString()} km</div>
               </div>
             </div>
 
@@ -275,7 +264,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
               </div>
               <div>
                 <div className="text-xs text-gray-500 mb-0.5">Fuel Cost</div>
-                <div className="text-sm font-bold text-white">${a.fuelConsumption}/km</div>
+                <div className="text-sm font-bold text-white">${aircraft.fuelConsumption}/km</div>
               </div>
             </div>
 
@@ -285,7 +274,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
               </div>
               <div>
                 <div className="text-xs text-gray-500 mb-0.5">Daily Cost</div>
-                <div className="text-sm font-bold text-white">${a.dailyCost.toLocaleString()}</div>
+                <div className="text-sm font-bold text-white">${aircraft.dailyCost.toLocaleString()}</div>
               </div>
             </div>
           </div>
@@ -297,12 +286,12 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
                 <Wrench className={`w-4 h-4 ${conditionConfig.color}`} />
                 <span className="text-sm font-medium text-gray-300">Aircraft Condition</span>
               </div>
-                <span className={`text-sm font-bold ${conditionConfig.color}`}>
-                {a.condition}%
+              <span className={`text-sm font-bold ${conditionConfig.color}`}>
+                {aircraft.condition}%
               </span>
             </div>
-              <Progress 
-              value={a.condition} 
+            <Progress 
+              value={aircraft.condition} 
               className="h-2 bg-[#0a0d14]"
             />
           </div>
@@ -361,7 +350,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
                 <Clock className="w-4 h-4 text-blue-400" />
                 <div className="text-xs font-medium text-blue-300">Current Route</div>
               </div>
-              <div className="text-base font-bold text-white">{a.assignedRoute}</div>
+              <div className="text-base font-bold text-white">{aircraft.assignedRoute}</div>
             </motion.div>
           )}
 
@@ -374,7 +363,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
                 className="flex-1 border-[#1a1f2e] hover:border-purple-500/50 hover:bg-purple-500/10 transition-all"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSeatConfiguration(a.id);
+                  onSeatConfiguration(aircraft.id);
                 }}
               >
                 <Settings className="w-3.5 h-3.5 mr-2" />
@@ -388,7 +377,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
               className="flex-1 border-[#1a1f2e] hover:border-cyan-500/50 hover:bg-cyan-500/10 transition-all"
               onClick={(e) => {
                 e.stopPropagation();
-                onViewDetails?.(a.id);
+                onViewDetails?.(aircraft.id);
               }}
             >
               <Plane className="w-3.5 h-3.5 mr-2" />
@@ -401,7 +390,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
                 className="flex-1 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 shadow-lg shadow-cyan-500/20"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onAssignRoute(a.id);
+                  onAssignRoute(aircraft.id);
                 }}
               >
                 <MapPin className="w-3.5 h-3.5 mr-2" />
@@ -415,7 +404,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
                 className="flex-1 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onGround(a.id);
+                  onGround(aircraft.id);
                 }}
               >
                 Ground
@@ -429,7 +418,7 @@ export function AircraftCard({ aircraft, index = 0, onViewDetails, onAssignRoute
                 className="border-amber-500/50 text-amber-400 hover:bg-amber-500/10 hover:border-amber-500"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onMaintain(a.id);
+                  onMaintain(aircraft.id);
                 }}
               >
                 <Wrench className="w-3.5 h-3.5 mr-2" />

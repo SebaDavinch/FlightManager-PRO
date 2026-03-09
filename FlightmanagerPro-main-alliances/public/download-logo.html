@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flight Manager: PRO - Скачать Логотип</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #0a0d14 0%, #0f1420 100%);
+            color: white;
+            min-height: 100vh;
+            padding: 40px 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            text-align: center;
+            font-size: 3rem;
+            margin-bottom: 10px;
+            background: linear-gradient(135deg, #3b82f6, #06b6d4);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #94a3b8;
+            margin-bottom: 60px;
+            font-size: 1.2rem;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 30px;
+            margin-bottom: 40px;
+        }
+
+        .card {
+            background: rgba(26, 31, 46, 0.5);
+            border: 1px solid rgba(59, 130, 246, 0.2);
+            border-radius: 20px;
+            padding: 30px;
+            text-align: center;
+            transition: all 0.3s ease;
+        }
+
+        .card:hover {
+            transform: translateY(-5px);
+            border-color: rgba(59, 130, 246, 0.5);
+            box-shadow: 0 20px 40px rgba(59, 130, 246, 0.2);
+        }
+
+        .logo-preview {
+            width: 200px;
+            height: 200px;
+            margin: 0 auto 20px;
+            position: relative;
+        }
+
+        .logo-preview img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            filter: drop-shadow(0 10px 30px rgba(6, 182, 212, 0.3));
+        }
+
+        h3 {
+            font-size: 1.5rem;
+            margin-bottom: 15px;
+            color: #06b6d4;
+        }
+
+        .description {
+            color: #94a3b8;
+            margin-bottom: 20px;
+            line-height: 1.6;
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 30px;
+            background: linear-gradient(135deg, #06b6d4, #3b82f6);
+            color: white;
+            text-decoration: none;
+            border-radius: 10px;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            border: none;
+            cursor: pointer;
+            font-size: 1rem;
+        }
+
+        .btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 10px 30px rgba(6, 182, 212, 0.4);
+        }
+
+        .btn svg {
+            width: 20px;
+            height: 20px;
+        }
+
+        .info-box {
+            background: rgba(6, 182, 212, 0.1);
+            border: 1px solid rgba(6, 182, 212, 0.3);
+            border-radius: 15px;
+            padding: 25px;
+            margin-top: 40px;
+        }
+
+        .info-box h4 {
+            color: #06b6d4;
+            margin-bottom: 15px;
+            font-size: 1.3rem;
+        }
+
+        .info-box ul {
+            list-style: none;
+            color: #94a3b8;
+        }
+
+        .info-box li {
+            padding: 8px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .info-box li:last-child {
+            border-bottom: none;
+        }
+
+        .preview-sizes {
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+            margin-top: 30px;
+            flex-wrap: wrap;
+        }
+
+        .size-box {
+            background: rgba(10, 13, 20, 0.5);
+            padding: 15px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .size-box img {
+            display: block;
+            margin-bottom: 10px;
+        }
+
+        .size-label {
+            color: #94a3b8;
+            font-size: 0.9rem;
+        }
+
+        canvas {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>✈️ Flight Manager: PRO</h1>
+        <p class="subtitle">Скачай логотип для Discord, соц. сетей и мерча</p>
+
+        <div class="grid">
+            <!-- SVG Version -->
+            <div class="card">
+                <div class="logo-preview">
+                    <img src="flight-manager-logo.svg" alt="Flight Manager Logo SVG">
+                </div>
+                <h3>SVG (Вектор)</h3>
+                <p class="description">
+                    Масштабируется без потери качества. Идеально для печати, веб-сайтов и больших форматов.
+                </p>
+                <a href="flight-manager-logo.svg" download="flight-manager-logo.svg" class="btn">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                    </svg>
+                    Скачать SVG
+                </a>
+            </div>
+
+            <!-- Discord Version -->
+            <div class="card">
+                <div class="logo-preview">
+                    <img src="flight-manager-logo-discord.svg" alt="Flight Manager Logo Discord">
+                </div>
+                <h3>Discord Special</h3>
+                <p class="description">
+                    Оптимизирован для Discord: круглая форма, яркие цвета, увеличенный самолёт. 1024x1024.
+                </p>
+                <a href="flight-manager-logo-discord.svg" download="flight-manager-logo-discord.svg" class="btn">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                    </svg>
+                    Скачать для Discord
+                </a>
+            </div>
+
+            <!-- PNG 512x512 -->
+            <div class="card">
+                <div class="logo-preview">
+                    <img id="preview512" alt="Flight Manager Logo 512">
+                </div>
+                <h3>PNG 512x512</h3>
+                <p class="description">
+                    Стандартный размер для иконок приложений, Discord серверов и социальных сетей.
+                </p>
+                <button onclick="downloadPNG(512)" class="btn">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                    </svg>
+                    Скачать PNG 512
+                </button>
+            </div>
+
+            <!-- PNG 1024x1024 -->
+            <div class="card">
+                <div class="logo-preview">
+                    <img id="preview1024" alt="Flight Manager Logo 1024">
+                </div>
+                <h3>PNG 1024x1024</h3>
+                <p class="description">
+                    HD качество для профессионального использования, презентаций и баннеров.
+                </p>
+                <button onclick="downloadPNG(1024)" class="btn">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                    </svg>
+                    Скачать PNG 1024
+                </button>
+            </div>
+        </div>
+
+        <!-- Preview Sizes -->
+        <div class="card">
+            <h3>Предпросмотр размеров</h3>
+            <div class="preview-sizes">
+                <div class="size-box">
+                    <img src="flight-manager-logo.svg" width="64" height="64" alt="64px">
+                    <div class="size-label">64 × 64</div>
+                </div>
+                <div class="size-box">
+                    <img src="flight-manager-logo.svg" width="128" height="128" alt="128px">
+                    <div class="size-label">128 × 128</div>
+                </div>
+                <div class="size-box">
+                    <img src="flight-manager-logo.svg" width="256" height="256" alt="256px">
+                    <div class="size-label">256 × 256</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Info Box -->
+        <div class="info-box">
+            <h4>💡 Рекомендации по использованию</h4>
+            <ul>
+                <li><strong>Discord сервер:</strong> PNG 512x512 или Discord Special SVG</li>
+                <li><strong>Аватар бота:</strong> PNG 1024x1024 для максимального качества</li>
+                <li><strong>Иконка приложения:</strong> SVG или PNG 512x512</li>
+                <li><strong>Социальные сети:</strong> PNG 1024x1024 (поддерживает большинство платформ)</li>
+                <li><strong>Печать/мерч:</strong> SVG (векторный формат, масштабируется бесконечно)</li>
+                <li><strong>Веб-сайт:</strong> SVG для быстрой загрузки и чёткости на любых экранах</li>
+            </ul>
+        </div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <script>
+        // Convert SVG to PNG
+        async function downloadPNG(size) {
+            const canvas = document.getElementById('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = size;
+            canvas.height = size;
+
+            // Load SVG
+            const img = new Image();
+            img.onload = function() {
+                ctx.drawImage(img, 0, 0, size, size);
+                
+                // Download
+                canvas.toBlob((blob) => {
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `flight-manager-logo-${size}x${size}.png`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                });
+            };
+            
+            // Use Discord version for better quality
+            img.src = 'flight-manager-logo-discord.svg';
+        }
+
+        // Set preview images
+        window.onload = function() {
+            document.getElementById('preview512').src = 'flight-manager-logo-discord.svg';
+            document.getElementById('preview1024').src = 'flight-manager-logo-discord.svg';
+        };
+    </script>
+</body>
+</html>

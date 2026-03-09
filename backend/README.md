@@ -22,3 +22,18 @@ API endpoints:
 Notes:
 - Data is persisted to `data.json` in the `backend` folder. This is a simple prototype storage for development.
 - Later we can replace storage with a real DB (SQLite/Postgres) and add auth.
+
+Discord bot integration:
+- Link flow endpoints:
+	- `POST /api/discord/link/generate`
+	- `GET /api/discord/link/status`
+	- `POST /api/discord/link/disconnect`
+	- `POST /api/discord/link/claim`
+- Notification endpoints for bot commands (`/notify`, DM delivery):
+	- `GET /api/discord/notify/preferences?discord_id=...`
+	- `POST /api/discord/notify/preferences`
+	- `GET /api/discord/notify/feed?discord_id=...&limit=20`
+	- `POST /api/discord/notify/ack`
+- Optional bot auth token:
+	- set env `DISCORD_BOT_API_TOKEN`
+	- send token as `Authorization: Bearer <token>` or `X-Discord-Bot-Token: <token>`

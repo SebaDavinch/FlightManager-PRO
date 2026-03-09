@@ -6,7 +6,7 @@ import { servers } from '../data/servers';
 import { Card } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
-import { Mail, Lock, AlertCircle, Plane, Building2, Calendar, Trash2, LogIn, Users, Server, Package, LogOut } from 'lucide-react';
+import { Mail, Lock, AlertCircle, Plane, Building2, Calendar, Trash2, LogIn, Users, Server, Package, LogOut, DollarSign, MapPin, TrendingUp, Shield, ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { DiscordIcon } from '../components/icons/DiscordIcon';
 import { TelegramIcon } from '../components/icons/TelegramIcon';
@@ -28,9 +28,18 @@ interface SavedAirline {
   id: string;
 }
 
+interface AirlineStats {
+  cash: number;
+  fleetCount: number;
+  routesCount: number;
+  dailyProfit: number;
+  totalPassengers: number;
+  reputation: number;
+}
+
 export function Login() {
   const navigate = useNavigate();
-  const { login, authenticate, isAuthenticated, currentUser, logoutAccount, setCurrentUser } = useGame();
+  const { login, authenticate, isAuthenticated, currentUser, logoutAccount } = useGame();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
@@ -72,76 +81,17 @@ export function Login() {
       return;
     }
 
-    // Try backend authentication first
-    (async () => {
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
-        });
-        if (res.ok) {
-          // Backend authenticated — fetch dashboard to get nickname and airline
-          try {
-            const dashRes = await fetch(`/api/dashboard?email=${encodeURIComponent(email)}`);
-            if (dashRes.ok) {
-              const dash = await dashRes.json();
-              const nicknameFromServer = dash.user && dash.user.nickname ? dash.user.nickname : undefined;
-              const user = { email, nickname: nicknameFromServer, registeredDate: new Date().toISOString() };
-              setCurrentUser(user);
-              // Persist saved airline if provided
-              if (dash.airline) {
-                const savedAirlinesStr = localStorage.getItem('savedAirlines');
-                const savedAirlines = savedAirlinesStr ? JSON.parse(savedAirlinesStr) : [];
-                const pbAir = dash.airline;
-                const airlineEntry = {
-                  id: pbAir.id || Date.now().toString(),
-                  email,
-                  serverId: pbAir.serverId || pbAir.world || '',
-                  airline: {
-                    name: pbAir.name || (pbAir.airline && pbAir.airline.name) || '',
-                    iata: (pbAir.iata || pbAir.iata_code || (pbAir.airline && pbAir.airline.iata) || '').toUpperCase(),
-                    icao: (pbAir.icao || pbAir.icao_code || (pbAir.airline && pbAir.airline.icao) || '').toUpperCase(),
-                    logo: pbAir.logo_url || pbAir.logo || (pbAir.airline && pbAir.airline.logo) || null,
-                    hubAirport: pbAir.headquarters || (pbAir.airline && pbAir.airline.hubAirport) || null,
-                    hubAirportId: pbAir.headquartersId || null,
-                  }
-                };
-                const existsIdx = savedAirlines.findIndex((a: any) => a.email === email && a.serverId === airlineEntry.serverId);
-                if (existsIdx >= 0) savedAirlines[existsIdx] = airlineEntry; else savedAirlines.push(airlineEntry);
-                localStorage.setItem('savedAirlines', JSON.stringify(savedAirlines));
-                setSavedAirlines(savedAirlines);
-                setUserAirlines(savedAirlines.filter(a => a.email === email));
-              }
-            } else {
-              // no dashboard info, still set basic user
-              setCurrentUser({ email, nickname: undefined, registeredDate: new Date().toISOString() });
-            }
-          } catch (err) {
-            setCurrentUser({ email, nickname: undefined, registeredDate: new Date().toISOString() });
-          }
-        } else {
-          // fallback to local authentication
-          const success = authenticate(email, password);
-          if (!success) {
-            toast.error('Invalid email or password');
-            return;
-          }
-        }
-      } catch (err) {
-        // network or backend error — fallback to local auth
-        const success = authenticate(email, password);
-        if (!success) {
-          toast.error('Invalid email or password');
-          return;
-        }
-      }
+    // Authenticate user
+    const success = authenticate(email, password);
+    if (!success) {
+      toast.error('Invalid email or password');
+      return;
+    }
 
-      // Load user's airlines
-      const airlines = savedAirlines.filter(a => a.email === email);
-      setUserAirlines(airlines);
-      toast.success('Authenticated! Please select an airline.');
-    })();
+    // Load user's airlines
+    const airlines = savedAirlines.filter(a => a.email === email);
+    setUserAirlines(airlines);
+    toast.success('Authenticated! Please select an airline.');
   };
 
   const handleQuickLogin = (airline: SavedAirline) => {
@@ -224,6 +174,24 @@ export function Login() {
       
       {/* Top Right Controls */}
       <div className="absolute top-6 right-6 flex gap-3 z-10">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => navigate('/landing')}
+          className="border-[#1e2538] bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white transition-all"
+        >
+          <ArrowLeft className="w-4 h-4 mr-2" />
+          Home
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => navigate('/admin-panel')}
+          className="border-red-500/30 bg-red-500/5 hover:bg-red-500/10 text-red-400 hover:text-red-300 transition-all"
+        >
+          <Shield className="w-4 h-4 mr-2" />
+          Admin
+        </Button>
         <ThemeToggle />
         <LanguageToggle />
       </div>
@@ -253,10 +221,10 @@ export function Login() {
                 </div>
                 <div>
                   <h1 className="text-2xl font-bold text-white">
-                      {isAuthenticated && currentUser 
-                        ? `Welcome Back, ${currentUser.nickname || currentUser.email.split('@')[0]}!`
-                        : 'Sign In'
-                      }
+                    {isAuthenticated && currentUser 
+                      ? `Welcome Back, ${currentUser.email.split('@')[0]}!`
+                      : 'Sign In'
+                    }
                   </h1>
                 </div>
               </div>
@@ -413,6 +381,16 @@ export function Login() {
               <div className="space-y-3 mb-6">
                 {userAirlines.map((airline) => {
                   const server = servers.find(s => s.id === airline.serverId);
+                  // Load stats from localStorage (saved by GameContext auto-save)
+                  let stats: AirlineStats | null = null;
+                  try {
+                    const statsStr = localStorage.getItem(`airlineStats_${airline.airline.icao}`);
+                    if (statsStr) stats = JSON.parse(statsStr);
+                  } catch {}
+                  const cash = stats?.cash ?? 10000000;
+                  const fleetCount = stats?.fleetCount ?? 0;
+                  const routesCount = stats?.routesCount ?? 0;
+                  const dailyProfit = stats?.dailyProfit ?? 0;
                   return (
                     <Card
                       key={airline.id}
@@ -421,50 +399,88 @@ export function Login() {
                     >
                       <div className="flex items-center gap-4">
                         {/* Logo */}
-                        <div className="w-16 h-16 bg-gradient-to-br from-red-500 to-orange-600 rounded-xl flex items-center justify-center shadow-lg shadow-red-500/20 shrink-0">
+                        <div className="w-14 h-14 bg-gradient-to-br from-red-500 to-orange-600 rounded-xl flex items-center justify-center shadow-lg shadow-red-500/20 shrink-0">
                           {airline.airline.logo ? (
                             airline.airline.logo.startsWith('data:') ? (
                               <img src={airline.airline.logo} alt="Logo" className="w-full h-full object-cover rounded-xl" />
                             ) : (
-                              <span className="text-3xl">{airline.airline.logo}</span>
+                              <span className="text-2xl">{airline.airline.logo}</span>
                             )
                           ) : (
-                            <Plane className="w-8 h-8 text-white" />
+                            <Plane className="w-7 h-7 text-white" />
                           )}
                         </div>
 
                         {/* Info */}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 mb-1">
-                            <h3 className="text-lg font-bold text-white truncate">{airline.airline.name}</h3>
-                            <Badge className="bg-cyan-500/20 text-cyan-400 border-cyan-500/30 text-xs">
+                            <h3 className="text-base font-bold text-white truncate">{airline.airline.name}</h3>
+                            <Badge className="bg-cyan-500/20 text-cyan-400 border-cyan-500/30 text-xs shrink-0">
                               {server?.name || 'N4'}
                             </Badge>
                           </div>
-                          <div className="flex items-center gap-3 text-xs text-gray-400">
+                          {/* Info row: ICAO · Hub · Year · Aircraft · Routes */}
+                          <div className="flex items-center gap-2.5 text-xs text-gray-400 mb-1.5 flex-wrap">
                             <div className="flex items-center gap-1">
-                              <Building2 className="w-3.5 h-3.5" />
-                              <span>ICAO: {airline.airline.icao}</span>
+                              <Building2 className="w-3 h-3" />
+                              <span>{airline.airline.icao}</span>
                             </div>
+                            <span className="text-gray-600">·</span>
                             <div className="flex items-center gap-1">
-                              <Plane className="w-3.5 h-3.5" />
+                              <MapPin className="w-3 h-3" />
                               <span>{airline.airline.hubAirport || 'JFK'}</span>
                             </div>
+                            <span className="text-gray-600">·</span>
                             <div className="flex items-center gap-1">
-                              <Calendar className="w-3.5 h-3.5" />
+                              <Calendar className="w-3 h-3" />
                               <span>{server?.startYear || 2024}</span>
                             </div>
+                            <span className="text-gray-600">·</span>
+                            <div className="flex items-center gap-1">
+                              <Plane className="w-3 h-3 text-blue-400" />
+                              <span className="text-blue-400">{fleetCount} aircraft</span>
+                            </div>
+                            <span className="text-gray-600">·</span>
+                            <div className="flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-purple-400" />
+                              <span className="text-purple-400">{routesCount} routes</span>
+                            </div>
+                          </div>
+                          {/* Balance + profit pills */}
+                          <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1 bg-green-500/10 border border-green-500/20 rounded-md px-2 py-0.5">
+                              <DollarSign className="w-3 h-3 text-green-400" />
+                              <span className="text-xs text-green-400 font-medium">
+                                ${(cash / 1_000_000).toFixed(1)}M
+                              </span>
+                            </div>
+                            {dailyProfit !== 0 && (
+                              <div className={`flex items-center gap-1 rounded-md px-2 py-0.5 ${dailyProfit >= 0 ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-red-500/10 border border-red-500/20'}`}>
+                                <TrendingUp className={`w-3 h-3 ${dailyProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`} />
+                                <span className={`text-xs font-medium ${dailyProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                  {dailyProfit >= 0 ? '+' : ''}${(dailyProfit / 1000).toFixed(0)}K/day
+                                </span>
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        {/* Quick Login Button */}
-                        <Button
-                          size="sm"
-                          className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 shadow-lg shadow-cyan-500/20 opacity-0 group-hover:opacity-100 transition-opacity"
-                        >
-                          <LogIn className="w-4 h-4 mr-1" />
-                          Quick Login
-                        </Button>
+                        {/* Actions */}
+                        <div className="flex flex-col items-end gap-2 shrink-0">
+                          <Button
+                            size="sm"
+                            className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 shadow-lg shadow-cyan-500/20 opacity-0 group-hover:opacity-100 transition-opacity text-xs"
+                          >
+                            <LogIn className="w-3.5 h-3.5 mr-1" />
+                            Quick Login
+                          </Button>
+                          <button
+                            onClick={(e) => handleDeleteAirline(airline.id, e)}
+                            className="opacity-0 group-hover:opacity-100 transition-opacity p-1 hover:text-red-400 text-gray-500"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </Card>
                   );

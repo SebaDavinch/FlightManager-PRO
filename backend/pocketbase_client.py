@@ -14,10 +14,12 @@ ADMIN_TOKEN = env_vals.get('POCKETBASE_ADMIN_TOKEN') or os.getenv('POCKETBASE_AD
 
 print(f"[pocketbase_client] POCKETBASE_URL={POCKETBASE_URL}")
 
-def _headers():
+def _headers(auth_token: str = None):
     h = {'Content-Type': 'application/json'}
     if ADMIN_TOKEN:
         h['X-Admin-Token'] = ADMIN_TOKEN
+    if auth_token:
+        h['Authorization'] = f'Bearer {auth_token}'
     return h
 
 def health():
@@ -46,10 +48,10 @@ def health():
     except Exception as e:
         return {"ok": True, "note": str(e)}
 
-def get_records(collection: str, params: dict = None):
+def get_records(collection: str, params: dict = None, auth_token: str = None):
     url = f"{POCKETBASE_URL}/api/collections/{collection}/records"
     try:
-        r = requests.get(url, params=params, headers=_headers())
+        r = requests.get(url, params=params, headers=_headers(auth_token=auth_token))
         if not r.ok:
             # return an empty list for callers to gracefully fallback to local store
             try:
@@ -65,11 +67,11 @@ def get_records(collection: str, params: dict = None):
         return []
 
 
-def get_record(collection: str, record_id: str):
+def get_record(collection: str, record_id: str, auth_token: str = None):
     """Get a single record by id from a PocketBase collection."""
     url = f"{POCKETBASE_URL}/api/collections/{collection}/records/{record_id}"
     try:
-        r = requests.get(url, headers=_headers())
+        r = requests.get(url, headers=_headers(auth_token=auth_token))
         if not r.ok:
             try:
                 body = r.json()
@@ -98,9 +100,9 @@ def list_collections():
         print(f"[pocketbase_client] exception in list_collections: {e}")
         return []
 
-def create_record(collection: str, data: dict):
+def create_record(collection: str, data: dict, auth_token: str = None):
     url = f"{POCKETBASE_URL}/api/collections/{collection}/records"
-    r = requests.post(url, json=data, headers=_headers())
+    r = requests.post(url, json=data, headers=_headers(auth_token=auth_token))
     if not r.ok:
         try:
             body = r.json()
@@ -110,10 +112,10 @@ def create_record(collection: str, data: dict):
     return r.json()
 
 
-def update_record(collection: str, record_id: str, data: dict):
+def update_record(collection: str, record_id: str, data: dict, auth_token: str = None):
     """Update an existing record in a PocketBase collection. Requires admin token for non-public writes."""
     url = f"{POCKETBASE_URL}/api/collections/{collection}/records/{record_id}"
-    r = requests.patch(url, json=data, headers=_headers())
+    r = requests.patch(url, json=data, headers=_headers(auth_token=auth_token))
     if not r.ok:
         try:
             body = r.json()
@@ -121,6 +123,19 @@ def update_record(collection: str, record_id: str, data: dict):
             body = r.text
         raise Exception(f"PocketBase update_record failed: {r.status_code} {body}")
     return r.json()
+
+
+def delete_record(collection: str, record_id: str, auth_token: str = None):
+    """Delete a record from a PocketBase collection."""
+    url = f"{POCKETBASE_URL}/api/collections/{collection}/records/{record_id}"
+    r = requests.delete(url, headers=_headers(auth_token=auth_token))
+    if not r.ok:
+        try:
+            body = r.json()
+        except Exception:
+            body = r.text
+        raise Exception(f"PocketBase delete_record failed: {r.status_code} {body}")
+    return {'ok': True}
 
 def create_user(email: str, password: str, data: dict = None):
     payload = data.copy() if data else {}

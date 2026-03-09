@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useGame } from '../contexts/GameContext';
 import { servers } from '../data/servers';
 import { Airport } from '../data/airports';
 import { Card } from '../components/ui/card';
@@ -25,6 +26,7 @@ import { Footer } from '../components/Footer';
 
 export function CreateAirline() {
   const navigate = useNavigate();
+  const { login } = useGame();
   const [step, setStep] = useState(1);
   
   // Step 1: Server Selection
@@ -71,6 +73,14 @@ export function CreateAirline() {
       toast.error('ICAO code must be exactly 3 characters');
       return;
     }
+
+    const airlineData = {
+      name: airlineName,
+      iata: iataCode.toUpperCase(),
+      icao: icaoCode.toUpperCase(),
+      logo: logoPreview || null,
+      hubAirport: selectedAirport.code,
+    };
     
     // Get existing saved airlines or initialize empty array
     const savedAirlinesStr = localStorage.getItem('savedAirlines');
@@ -96,41 +106,18 @@ export function CreateAirline() {
     
     // Set as current game state
     localStorage.setItem('currentAirline', JSON.stringify(newAirline.airline));
-    localStorage.setItem('currentServer', selectedServer);
+    localStorage.setItem('currentServer', selectedServer!);
     localStorage.setItem('isLoggedIn', 'true');
+    localStorage.setItem('registrationData', JSON.stringify({
+      serverId: selectedServer,
+      airline: airlineData,
+    }));
     
-    // Also attempt to create airline in backend (PocketBase proxy)
-    (async () => {
-      try {
-        const colResp = await fetch('/api/pb/collections');
-        const colJson = await colResp.json();
-        let collName = 'airlines';
-        if (Array.isArray(colJson)) {
-          const found = colJson.find((c: any) => c.name === 'airlines' || c.name === 'companies' || c.name === 'companies_list');
-          if (found) collName = found.name;
-        } else if (colJson && colJson.items) {
-          const found = (colJson.items || []).find((c: any) => c.name === 'airlines' || c.name === 'companies');
-          if (found) collName = found.name;
-        }
-
-        await fetch(`/api/pb/collections/${collName}/records`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: airlineName,
-            iata: iataCode.toUpperCase(),
-            icao: icaoCode.toUpperCase(),
-            hub: selectedAirport.code,
-            createdBy: localStorage.getItem('userEmail') || null,
-          }),
-        });
-      } catch (err) {
-        console.error('Failed to create airline in backend:', err);
-      }
-    })();
+    // Update React context state so ProtectedRoute sees changes immediately
+    login(selectedServer!, airlineData);
 
     toast.success('Airline created successfully!');
-    navigate('/dashboard');
+    navigate('/');
   };
 
   return (
